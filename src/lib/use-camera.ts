@@ -48,6 +48,34 @@ export function useCamera(): CameraApi {
     };
   }, []);
 
+  /**
+   * Attach the live stream to whichever <video> is currently mounted.
+   *
+   * start() can finish before React has committed the element (the stage swaps
+   * layouts when the camera comes up), so binding srcObject inline is not
+   * enough — videoRef.current may still be null. This effect re-binds whenever
+   * the status settles, and playback is retried because some engines reject
+   * play() on a detached element.
+   */
+  const bind = useCallback(async () => {
+    const el = videoRef.current;
+    const stream = streamRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) el.srcObject = stream;
+    el.muted = true;
+    el.playsInline = true;
+    el.setAttribute("playsinline", "");
+    try {
+      await el.play();
+    } catch {
+      /* autoplay can be deferred until the element is in the document */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status === "live") void bind();
+  }, [bind, status]);
+
   const stop = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -82,13 +110,36 @@ export function useCamera(): CameraApi {
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
         streamRef.current = stream;
         const track = stream.getVideoTracks()[0];
+        if (!track) {
+          setStatus("unavailable");
+          setError("That camera reported no video track. Try another device.");
+          return;
+        }
+        // A track can be handed to us already ended (device unplugged mid-request)
+        // or die later; either way the UI must stop claiming it is live.
+        track.addEventListener("ended", () => {
+          if (streamRef.current === stream) {
+            streamRef.current = null;
+            setStatus("idle");
+            setError("The camera stopped. Turn it on again when you're ready.");
+          }
+        });
+        if (track.readyState === "ended") {
+          setStatus("unavailable");
+          setError("That camera stopped before it started. Try again, or use another one.");
+          return;
+        }
         const settings = track.getSettings();
         if (settings.deviceId) setActiveDeviceId(settings.deviceId);
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.muted = true;
-          videoRef.current.playsInline = true;
-          await videoRef.current.play().catch(() => undefined);
+        // Best-effort immediate attach; the effect above retries once React has
+        // committed the <video> if it wasn't mounted yet.
+        const el = videoRef.current;
+        if (el) {
+          el.srcObject = stream;
+          el.muted = true;
+          el.playsInline = true;
+          el.setAttribute("playsinline", "");
+          await el.play().catch(() => undefined);
         }
         const list = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
         setDevices(list.filter((d) => d.kind === "videoinput"));

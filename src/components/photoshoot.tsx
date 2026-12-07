@@ -539,6 +539,7 @@ export default function PhotoShoot() {
           <div className="space-y-4">
             <StudioStage
               frameRef={previewRef}
+              videoRef={camera.videoRef}
               aspect={aspect}
               label={backdrop.name}
               sublabel={`${aspectId} · ${backdrop.kind === "solid" ? "flat set" : "painted set"}`}

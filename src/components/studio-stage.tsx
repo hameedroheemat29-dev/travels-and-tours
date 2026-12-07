@@ -11,6 +11,13 @@ export type StageGuide = { headTop: number; chin: number; eye: number; radius: n
 type Props = {
   /** visible canvas that receives the composited frame */
   frameRef: React.RefObject<HTMLCanvasElement | null>;
+  /**
+   * Camera sink. The composited canvas is what the visitor sees, but the raw
+   * MediaStream still needs a real <video> to decode into — renderFrame draws
+   * *from* that element. Without it getUserMedia succeeds and the stage stays
+   * blank forever.
+   */
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
   aspect: number;
   label: string;
   sublabel?: string;
@@ -35,6 +42,7 @@ const SPEEDS = ["1/125", "1/160", "f 2.8", "ISO 200"];
 
 export default function StudioStage({
   frameRef,
+  videoRef,
   aspect,
   label,
   sublabel,
@@ -72,6 +80,22 @@ export default function StudioStage({
         className="relative overflow-hidden rounded-[20px] border border-line/80 bg-ink shadow-lift"
         style={{ aspectRatio: `${aspect}` }}
       >
+        {/*
+          The camera's decoded output. Hidden from sight but not display:none —
+          several engines refuse to paint a display:none video into a canvas.
+        */}
+        {videoRef && (
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            autoPlay
+            aria-hidden="true"
+            tabIndex={-1}
+            className="pointer-events-none absolute h-px w-px opacity-0"
+          />
+        )}
+
         {/* live composited frame */}
         <canvas
           ref={frameRef}

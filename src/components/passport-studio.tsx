@@ -401,6 +401,7 @@ export default function PassportStudio() {
           <div className="space-y-4">
             <StudioStage
               frameRef={previewRef}
+              videoRef={camera.videoRef}
               aspect={aspect}
               label={`${spec.country} · ${spec.document}`}
               sublabel={`${spec.widthMM} × ${spec.heightMM} mm`}
