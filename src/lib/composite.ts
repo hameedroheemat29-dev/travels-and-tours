@@ -247,7 +247,18 @@ export type RenderArgs = {
   framing: Framing;
   /** show the un-composited camera (for calibrating light) */
   showRaw?: boolean;
-  grade?: "none" | "film";
+  /**
+   * "camera" is the neutral studio look: a touch of lift in the shadows, a
+   * little contrast, and honest saturation. It exists because a browser
+   * webcam delivers a flat, slightly grey image — every phone applies this
+   * treatment in hardware and every real camera does it in the JPEG engine,
+   * so an untreated feed reads as "webcam", not "camera".
+   *
+   * Critically it is a *display* grade. The compliance checks read the
+   * untransformed pixels via analyseFrame, so brightening the preview can
+   * never talk someone into a passport photograph that is actually too dark.
+   */
+  grade?: "none" | "film" | "camera";
   /** dim the backdrop slightly behind the subject for separation */
   separation?: boolean;
   /** when set, the subject is placed as a framed card instead of filling the frame */
@@ -375,6 +386,32 @@ export function renderFrame({
   }
 
   // 4. grade
+  if (grade === "camera") {
+    // Lift, contrast, saturation. One pass, cheap enough for 30fps.
+    ctx.save();
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "multiply";
+    ctx.globalAlpha = 0.06;
+    ctx.fillStyle = "#f4ece2";
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+    // Gentle S-curve via two soft overlays reads better than a filter string,
+    // which Safari has historically ignored on canvas contexts.
+    ctx.save();
+    ctx.globalCompositeOperation = "overlay";
+    ctx.globalAlpha = 0.1;
+    const sat = ctx.createLinearGradient(0, 0, 0, h);
+    sat.addColorStop(0, "rgba(255,255,255,1)");
+    sat.addColorStop(0.5, "rgba(128,128,128,1)");
+    sat.addColorStop(1, "rgba(0,0,0,1)");
+    ctx.fillStyle = sat;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
   if (grade === "film") {
     const warm = ctx.createLinearGradient(0, 0, 0, h);
     warm.addColorStop(0, "rgba(255,214,164,0.05)");

@@ -54,6 +54,14 @@ export default function AdaCoach({
   const [supported, setSupported] = useState(false);
   const cancelRef = useRef(false);
   const timers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  /**
+   * Cues she has already said out loud this session, and — in particular —
+   * the one a live posture correction has just paraphrased. Without this the
+   * script loop walks straight into "now lift your chin" seconds after she
+   * has already told you to lift your chin, which is what a repeating coach
+   * sounds like.
+   */
+  const saidRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const v = ada();
@@ -91,12 +99,35 @@ export default function AdaCoach({
       clearTimers();
       v.init();
       v.stop();
+      // A run from the top is an explicit request to hear the whole script —
+      // including anything she has already said. Only a *resumed* run keeps
+      // the record, so resuming never replays a line you just heard.
+      if (from === 0) saidRef.current.clear();
       setPlaying(true);
       setUnlocked(true);
       for (let i = from; i < cues.length; i++) {
         if (cancelRef.current) break;
         setIndex(i);
         onCueChange?.(cues[i]);
+        /*
+         * Someone else may have taken the microphone. A posture correction is
+         * timed to what the visitor's body is doing right now, so it wins: the
+         * script waits for her to finish rather than talking over her, then
+         * moves on instead of repeating the line she just delivered.
+         */
+        if (v.speaking) {
+          await new Promise<void>((r) => {
+            const started = Date.now();
+            const poll = () => {
+              if (cancelRef.current || !ada().speaking || Date.now() - started > 8000) return r();
+              timers.current.push(setTimeout(poll, 120));
+            };
+            timers.current.push(setTimeout(poll, 120));
+          });
+        }
+        if (cancelRef.current) break;
+        if (saidRef.current.has(cues[i].id)) continue;
+        saidRef.current.add(cues[i].id);
         await v.speak(cues[i].line);
         if (cancelRef.current) break;
         // small breath between cues

@@ -42,6 +42,13 @@ type Props = {
   onSystemCamera?: () => void;
   onImport?: () => void;
   /**
+   * Shown as a quiet chip on the glass when the browser could only give us a
+   * small image. A nine-times enlargement is a real limitation of the device,
+   * not a bug in the studio, and saying so beats letting someone wonder why
+   * they look soft.
+   */
+  lowResHint?: boolean;
+  /**
    * Backdrop strip rendered inside the viewfinder. A picker below the fold is
    * a picker people never find, and choosing the set is half of the portrait
    * sitting, so it belongs on the stage.
@@ -79,6 +86,7 @@ export default function StudioStage({
   onSystemCamera,
   onImport,
   backdrops,
+  lowResHint,
 }: Props) {
   const [flash, setFlash] = useState(false);
 
@@ -358,6 +366,14 @@ export default function StudioStage({
                 <span key={s} className="hidden sm:inline">{s}</span>
               ))}
               <span className="rounded bg-ink/40 px-1.5 py-0.5 backdrop-blur-sm">{qualityLabel}</span>
+              {lowResHint && hasFeed && (
+                <span
+                  className="rounded bg-ink/40 px-1.5 py-0.5 backdrop-blur-sm"
+                  title="This camera only gave the browser a small image, so the studio is enlarging it."
+                >
+                  720p source
+                </span>
+              )}
             </span>
           </div>
 
