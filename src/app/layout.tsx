@@ -3,9 +3,10 @@ import "./globals.css";
 import SiteHeader from "@/components/site-header";
 import SiteFooter from "@/components/site-footer";
 import ConsoleGreeting from "@/components/console-greeting";
+import { siteUrl } from "@/lib/site";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://lumenportrait.ng"),
+  metadataBase: new URL(siteUrl),
   title: {
     default: "Lumen Portrait Studio — Passport, Photo Shoot & Portraits in Lagos",
     template: "%s · Lumen Portrait Studio",
