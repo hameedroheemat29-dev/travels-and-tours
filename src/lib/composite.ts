@@ -1,0 +1,357 @@
+import type { Backdrop } from "./backdrops";
+import { paintBackdrop } from "./paint";
+import type { FaceBox } from "./vision";
+
+export type FrameGeometry = {
+  /** source rect in video pixel space */
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  mirrored: boolean;
+};
+
+export type Framing = {
+  /** head height as a fraction of the printed frame (drives crop size only) */
+  headFraction: number;
+  /** eye line measured from the bottom of the frame (used for preview guides) */
+  eyeFromBottom: number;
+  /** user zoom multiplier 0.7..1.4 */
+  zoom: number;
+  /** user vertical nudge -1..1, positive moves the subject down the frame */
+  nudgeY: number;
+  /** when no face is found, this fraction of the video height is used */
+  fallbackFill: number;
+  /** 0..1 — how strongly auto-framing follows the detected face */
+  auto: number;
+};
+
+export const defaultFraming: Framing = {
+  headFraction: 0.62,
+  eyeFromBottom: 0.6,
+  zoom: 1,
+  nudgeY: 0,
+  fallbackFill: 0.94,
+  auto: 1,
+};
+
+/**
+ * Work out the crop of the camera frame that fills the printed format while
+ * keeping the head at the size the specification demands.
+ *
+ * The crop always fills the target (never letterboxed), so the composition
+ * reads like the finished photograph rather than a photo floating on a
+ * backdrop. Only the *size* of the crop and its gentle vertical weighting are
+ * influenced by the face — the head-height check on the right does the rest.
+ */
+export function computeGeometry(
+  vw: number,
+  vh: number,
+  aspect: number, // target width / height
+  face: FaceBox | null,
+  f: Framing,
+): FrameGeometry {
+  if (!vw || !vh) return { sx: 0, sy: 0, sw: 1, sh: 1, mirrored: false };
+
+  // Largest rectangle of the target aspect that fits inside the video.
+  const maxW = Math.min(vw, vh * aspect);
+  const maxH = maxW / aspect;
+
+  // Place the crop so the requested head fraction AND eye line are honoured.
+  // FaceDetection's box spans forehead→chin, so the physical crown sits about
+  // 0.35 box-heights above the box top and the eyes about 0.40 below it.
+  const CROWN = 0.35;
+  const EYES = 0.4;
+
+  let cropH: number;
+  let eyeY: number | null = null;
+  let hasFace = false;
+
+  // A malformed box (missing centre, NaN from a half-initialised model) must
+  // not poison the crop maths — NaN here became a fully black export once.
+  hasFace =
+    !!face &&
+    Number.isFinite(face.h) &&
+    Number.isFinite(face.cx) &&
+    Number.isFinite(face.headTop) &&
+    face.h > 0.02;
+
+  if (hasFace && face) {
+    const faceH = face.h * vh;
+    const crownY = (face.headTop - face.h * CROWN) * vh;
+    const boxEyeY = (face.headTop + face.h * EYES) * vh;
+    eyeY = boxEyeY;
+
+    // crop height that yields the requested head fraction (crown → chin)
+    const headPx = faceH * (1 + CROWN);
+    const wantH = headPx / Math.max(0.2, Math.min(0.85, f.headFraction));
+    // don't crop so hard that the export turns to mush
+    const minH = Math.min(maxH, Math.max(vh * 0.42, 460));
+    cropH = Math.min(maxH, Math.max(minH, wantH / Math.max(0.7, f.zoom)));
+  } else {
+    cropH = Math.min(maxH, (vh * Math.min(1, Math.max(0.45, f.fallbackFill))) / Math.max(0.7, f.zoom));
+  }
+
+  let cropW = cropH * aspect;
+  if (cropW > vw) {
+    cropW = vw;
+    cropH = cropW / aspect;
+  }
+  if (cropH > vh) {
+    cropH = vh;
+    cropW = cropH * aspect;
+  }
+
+  // Solve the anchor so the head lands between the top of the frame and the
+  // eye guide. With a face we know the crown↔eye distance in pixels.
+  let sy: number;
+  let cx = vw / 2;
+
+  if (hasFace && face && eyeY !== null) {
+    const crownY = (face.headTop - face.h * CROWN) * vh;
+    const eyeFromTop = 1 - f.eyeFromBottom;
+    // try to put the eye line exactly on the guide
+    const desiredEyeY = cropH * eyeFromTop;
+    // and keep a sane crown margin (~8% of the frame)
+    const crownMargin = Math.max(0.05, Math.min(0.14, 1 - f.eyeFromBottom - f.headFraction * 0.55));
+    const desiredCrownY = cropH * crownMargin;
+
+    const syFromEye = eyeY - desiredEyeY;
+    const syFromCrown = crownY - desiredCrownY;
+    // weight the eye line more heavily: it is the measurement officers read
+    sy = syFromEye * 0.68 + syFromCrown * 0.32;
+
+    const followX = Math.min(1, Math.max(0, f.auto)) * 0.6;
+    cx = vw / 2 + (face.cx * vw - vw / 2) * followX;
+  } else {
+    sy = vh / 2 - cropH / 2;
+  }
+
+  // blend back towards the video centre when auto-framing is dialled down
+  const centreY = vh / 2 - cropH / 2;
+  sy = centreY + (sy - centreY) * Math.min(1, Math.max(0, f.auto));
+  sy += f.nudgeY * cropH * 0.28;
+
+  let sx = cx - cropW / 2;
+  if (!Number.isFinite(sx)) sx = 0;
+  if (!Number.isFinite(sy)) sy = 0;
+  sx = Math.min(Math.max(0, sx), Math.max(0, vw - cropW));
+  sy = Math.min(Math.max(0, sy), Math.max(0, vh - cropH));
+
+  // Final sanity pass: computeGeometry feeds drawImage directly, and a single
+  // NaN silently paints nothing at all.
+  const safe = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
+  return {
+    sx: safe(sx, 0),
+    sy: safe(sy, 0),
+    sw: safe(cropW, vw),
+    sh: safe(cropH, vh),
+    mirrored: false,
+  };
+}
+
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+export type RenderArgs = {
+  ctx: CanvasRenderingContext2D;
+  w: number;
+  h: number;
+  video: HTMLVideoElement | HTMLCanvasElement;
+  backdrop: Backdrop;
+  mask: HTMLCanvasElement | null;
+  face: FaceBox | null;
+  framing: Framing;
+  /** show the un-composited camera (for calibrating light) */
+  showRaw?: boolean;
+  grade?: "none" | "film";
+  /** dim the backdrop slightly behind the subject for separation */
+  separation?: boolean;
+  /** when set, the subject is placed as a framed card instead of filling the frame */
+  card?: { inset: number } | null;
+};
+
+/**
+ * Draw one frame: backdrop → subject (mask cut-out) → grade.
+ * The subject is never mirrored here; preview mirroring is CSS-only so the
+ * saved file is always true-to-life.
+ */
+/**
+ * Scratch canvases are reused per size. renderFrame runs up to 30x a second on
+ * a 1080-wide stage; allocating (and garbage collecting) two ~6 MB canvases per
+ * frame is what makes a recording stutter. One canvas per role, resized only
+ * when the target size actually changes.
+ */
+const scratchPool = new Map<string, HTMLCanvasElement>();
+
+function borrow(role: string, w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  // Keyed by size as well as role: the live preview, a 1080 recording stage and
+  // a 1600 still can all exist in one session, and letting them share a canvas
+  // would make every call reallocate — the exact churn this pool avoids.
+  const key = `${role}@${w}x${h}`;
+  let c = scratchPool.get(key);
+  if (!c) {
+    // Keep the pool small; these are large bitmaps.
+    if (scratchPool.size > 6) scratchPool.clear();
+    c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    scratchPool.set(key, c);
+  }
+  return c;
+}
+
+export function renderFrame({
+  ctx, w, h, video, backdrop, mask, face, framing, showRaw, grade = "none", separation = true, card = null,
+}: RenderArgs) {
+  const vw = video instanceof HTMLVideoElement ? video.videoWidth || 1280 : video.width;
+  const vh = video instanceof HTMLVideoElement ? video.videoHeight || 720 : video.height;
+  const g = computeGeometry(vw, vh, w / h, face, framing);
+
+  // 1. run the camera into a scratch buffer at target size
+  const scratch = borrow("scratch", w, h);
+  if (!scratch) return;
+  const sctx = scratch.getContext("2d");
+  if (!sctx) return;
+  sctx.clearRect(0, 0, w, h);
+  sctx.imageSmoothingQuality = "high";
+  sctx.drawImage(video, g.sx, g.sy, g.sw, g.sh, 0, 0, w, h);
+
+  // 2. cut the subject out with the segmentation mask
+  if (mask && !showRaw) {
+    // the mask covers the *whole* video frame, so mirror the crop maths of g
+    const mw = mask.width, mh = mask.height;
+    const msx = (g.sx / vw) * mw;
+    const msy = (g.sy / vh) * mh;
+    const msw = (g.sw / vw) * mw;
+    const msh = (g.sh / vh) * mh;
+
+    const cut = borrow("cut", w, h);
+    const cctx = cut?.getContext("2d") ?? null;
+    if (cut && cctx) {
+      cctx.clearRect(0, 0, w, h);
+      cctx.drawImage(scratch, 0, 0);
+      cctx.globalCompositeOperation = "destination-in";
+      cctx.imageSmoothingQuality = "high";
+      cctx.filter = "blur(1.5px)";
+      cctx.drawImage(mask, msx, msy, msw, msh, 0, 0, w, h);
+      cctx.filter = "none";
+      cctx.globalCompositeOperation = "source-over";
+
+      // 3. backdrop
+      paintBackdrop(ctx, w, h, backdrop);
+      if (separation) {
+        const sep = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.18, w * 0.5, h * 0.5, w * 0.9);
+        sep.addColorStop(0, "rgba(0,0,0,0)");
+        sep.addColorStop(1, "rgba(0,0,0,0.16)");
+        ctx.fillStyle = sep;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      if (card) {
+        // framed-card studio look: the cut-out sits on the painted set,
+        // inset and vignetted so it reads as a print on a wall
+        const inset = card.inset;
+        const cw = w - inset * 2;
+        const ch = h - inset * 2;
+        ctx.save();
+        ctx.shadowColor = "rgba(23,19,16,0.28)";
+        ctx.shadowBlur = inset * 0.7;
+        ctx.shadowOffsetY = inset * 0.25;
+        ctx.fillStyle = "#000";
+        roundedRect(ctx, inset, inset, cw, ch, Math.min(w, h) * 0.02);
+        ctx.fill();
+        ctx.restore();
+        ctx.save();
+        roundedRect(ctx, inset, inset, cw, ch, Math.min(w, h) * 0.02);
+        ctx.clip();
+        ctx.drawImage(cut, inset, inset, cw, ch);
+        const vg = ctx.createRadialGradient(w / 2, h * 0.42, w * 0.2, w / 2, h / 2, w * 0.85);
+        vg.addColorStop(0, "rgba(0,0,0,0)");
+        vg.addColorStop(1, "rgba(0,0,0,0.22)");
+        ctx.fillStyle = vg;
+        ctx.fillRect(inset, inset, cw, ch);
+        ctx.restore();
+      } else {
+        ctx.drawImage(cut, 0, 0);
+      }
+    } else {
+      paintBackdrop(ctx, w, h, backdrop);
+      ctx.drawImage(scratch, 0, 0);
+    }
+  } else if (showRaw) {
+    ctx.drawImage(scratch, 0, 0);
+  } else {
+    // masker not ready yet — show the camera over the set so the user
+    // isn't staring at a frozen image while the model warms up
+    paintBackdrop(ctx, w, h, backdrop);
+    ctx.globalAlpha = 0.55;
+    ctx.drawImage(scratch, 0, 0);
+    ctx.globalAlpha = 1;
+  }
+
+  // 4. grade
+  if (grade === "film") {
+    const warm = ctx.createLinearGradient(0, 0, 0, h);
+    warm.addColorStop(0, "rgba(255,214,164,0.05)");
+    warm.addColorStop(1, "rgba(40,26,16,0.10)");
+    ctx.fillStyle = warm;
+    ctx.fillRect(0, 0, w, h);
+    const vig = ctx.createRadialGradient(w / 2, h * 0.45, w * 0.25, w / 2, h * 0.5, w * 0.85);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, "rgba(0,0,0,0.28)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+  }
+}
+
+/** Rounded-corner mask helper for export (studio cards, social crops). */
+export function roundCorners(canvas: HTMLCanvasElement, radius: number) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  const out = document.createElement("canvas");
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const octx = out.getContext("2d");
+  if (!octx) return canvas;
+  roundedRect(octx, 0, 0, out.width, out.height, radius);
+  octx.clip();
+  octx.drawImage(canvas, 0, 0);
+  return out;
+}
+
+/** Place the subject on a tinted studio card with a caption. */
+export function composeCard(
+  frame: HTMLCanvasElement,
+  opts: { title: string; subtitle: string; accent: string },
+): HTMLCanvasElement {
+  const pad = Math.round(frame.width * 0.07);
+  const foot = Math.round(frame.height * 0.16);
+  const out = document.createElement("canvas");
+  out.width = frame.width + pad * 2;
+  out.height = frame.height + pad + foot;
+  const ctx = out.getContext("2d");
+  if (!ctx) return frame;
+  ctx.fillStyle = "#f7f2ea";
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(frame, pad, pad);
+  // rule
+  ctx.fillStyle = opts.accent;
+  ctx.fillRect(pad, pad + frame.height + Math.round(foot * 0.24), Math.round(out.width * 0.16), 2);
+  ctx.fillStyle = "#171310";
+  ctx.font = `500 ${Math.round(out.width * 0.032)}px "Manrope Variable", system-ui, sans-serif`;
+  ctx.fillText(opts.title, pad, pad + frame.height + Math.round(foot * 0.62));
+  ctx.fillStyle = "rgba(23,19,16,0.55)";
+  ctx.font = `400 ${Math.round(out.width * 0.022)}px "Manrope Variable", system-ui, sans-serif`;
+  ctx.fillText(opts.subtitle, pad, pad + frame.height + Math.round(foot * 0.84));
+  return out;
+}

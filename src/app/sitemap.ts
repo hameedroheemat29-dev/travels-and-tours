@@ -1,0 +1,12 @@
+import type { MetadataRoute } from "next";
+
+export default function sitemap(): MetadataRoute.Sitemap {
+  const base = "https://lumenportrait.ng";
+  const routes = ["", "/passport", "/photoshoot", "/gallery", "/studio"];
+  return routes.map((r) => ({
+    url: `${base}${r}`,
+    lastModified: new Date(),
+    changeFrequency: r === "" ? "weekly" : "monthly",
+    priority: r === "" ? 1 : r === "/passport" || r === "/photoshoot" ? 0.9 : 0.7,
+  }));
+}

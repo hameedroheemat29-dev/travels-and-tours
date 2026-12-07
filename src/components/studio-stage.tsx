@@ -1,0 +1,250 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { cn } from "@/lib/classes";
+import type { FaceSnapshot } from "@/lib/vision";
+
+export type OverlayKind = "passport" | "thirds" | "none";
+
+export type StageGuide = { headTop: number; chin: number; eye: number; radius: number };
+
+type Props = {
+  /** visible canvas that receives the composited frame */
+  frameRef: React.RefObject<HTMLCanvasElement | null>;
+  aspect: number;
+  label: string;
+  sublabel?: string;
+  overlay?: OverlayKind;
+  guide?: StageGuide | null;
+  flashKey?: number;
+  face?: FaceSnapshot | null;
+  className?: string;
+  children?: React.ReactNode;
+  qualityLabel?: string;
+  /** camera state */
+  status: string;
+  error: string | null;
+  hasFeed: boolean;
+  onEnable: () => void | Promise<void>;
+  statusChip?: { label: string; tone: "live" | "loading" | "off" };
+  mirror?: boolean;
+  idleHint?: string;
+};
+
+const SPEEDS = ["1/125", "1/160", "f 2.8", "ISO 200"];
+
+export default function StudioStage({
+  frameRef,
+  aspect,
+  label,
+  sublabel,
+  overlay = "none",
+  guide = null,
+  flashKey = 0,
+  face,
+  className,
+  children,
+  qualityLabel = "LIVE",
+  status,
+  error,
+  hasFeed,
+  onEnable,
+  statusChip,
+  mirror = true,
+  idleHint,
+}: Props) {
+  const [flash, setFlash] = useState(false);
+
+  useEffect(() => {
+    if (flashKey > 0) {
+      setFlash(true);
+      const t = setTimeout(() => setFlash(false), 560);
+      return () => clearTimeout(t);
+    }
+  }, [flashKey]);
+
+  const requesting = status === "requesting";
+  const denied = status === "denied";
+
+  return (
+    <div className={cn("relative", className)}>
+      <div
+        className="relative overflow-hidden rounded-[20px] border border-line/80 bg-ink shadow-lift"
+        style={{ aspectRatio: `${aspect}` }}
+      >
+        {/* live composited frame */}
+        <canvas
+          ref={frameRef}
+          className={cn(
+            "absolute inset-0 h-full w-full object-cover transition-opacity duration-700",
+            mirror && "-scale-x-100",
+            hasFeed ? "opacity-100" : "opacity-0",
+          )}
+          aria-label="Studio preview"
+        />
+
+        {/* idle state */}
+        {!hasFeed && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-8 text-center">
+            <div className="relative">
+              {!denied && (
+                <span className="absolute inset-0 animate-pulse-ring rounded-full bg-bone/10" aria-hidden="true" />
+              )}
+              <span className="relative grid h-16 w-16 place-items-center rounded-full border border-bone/25 bg-ink/40 text-bone backdrop-blur">
+                {denied ? (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="m4 4 16 16M4 8.5h2.6L8.2 6h7.6l1.6 2.5H20v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M4 8.5h2.6L8.2 6h7.6l1.6 2.5H20v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                    <circle cx="12" cy="13" r="3.4" stroke="currentColor" strokeWidth="1.3" />
+                  </svg>
+                )}
+              </span>
+            </div>
+            <div className="max-w-[24rem]">
+              <p className="font-display text-[1.35rem] leading-tight text-bone">
+                {denied ? "Camera access is off" : requesting ? "Opening the lens" : "The lens is closed"}
+              </p>
+              <p className="mt-2 text-[0.8125rem] leading-relaxed text-bone/70">
+                {error ??
+                  (requesting
+                    ? "Spotlights on. This takes a second."
+                    : "Allow camera access to step in. Nothing is recorded, stored on a server, or uploaded.")}
+              </p>
+              {denied && (
+                <p className="mt-3 rounded-xl border border-bone/15 bg-bone/5 px-3 py-2 text-left text-[0.6875rem] leading-relaxed text-bone/70">
+                  Tip: click the camera or lock icon in your address bar → set Camera to “Allow” → reload this page.
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void onEnable()}
+              disabled={requesting}
+              className="focus-ring group inline-flex items-center gap-2 rounded-full bg-bone px-5 py-2.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-paper disabled:opacity-60"
+            >
+              {requesting ? "Requesting…" : denied ? "Try again" : "Turn the camera on"}
+              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" className="transition-transform group-hover:translate-x-0.5">
+                <path d="M2 7h9M7.5 3 11.5 7l-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <p className="text-[0.625rem] uppercase tracking-[0.18em] text-bone/55">
+              {idleHint ?? "or import a photo from your device"}
+            </p>
+          </div>
+        )}
+
+        {/* primary guide — drawn unmirrored so the geometry is exact */}
+        {hasFeed && overlay === "passport" && guide && (
+          <svg
+            key={guide.eye + ":" + guide.headTop}
+            className={cn("pointer-events-none absolute inset-0 h-full w-full", mirror && "-scale-x-100")}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id={`eye-${label.replace(/\s|·/g, "")}`} x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stopColor="#d8b47c" stopOpacity="0" />
+                <stop offset="0.18" stopColor="#d8b47c" stopOpacity="0.85" />
+                <stop offset="0.82" stopColor="#d8b47c" stopOpacity="0.85" />
+                <stop offset="1" stopColor="#d8b47c" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <rect x="0" y={guide.headTop * 100} width="100" height={(guide.chin - guide.headTop) * 100} fill="#d8b47c" fillOpacity="0.045" />
+            <ellipse
+              cx="50"
+              cy={((guide.headTop + guide.chin) / 2) * 100}
+              rx={guide.radius * 100}
+              ry={((guide.chin - guide.headTop) / 2) * 100}
+              fill="none"
+              stroke="#d8b47c"
+              strokeOpacity="0.75"
+              strokeWidth="1.2"
+              strokeDasharray="6 6"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line x1="0" y1={guide.eye * 100} x2="100" y2={guide.eye * 100} stroke={`url(#eye-${label.replace(/\s|·/g, "")})`} strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+            <line x1="36" y1={guide.chin * 100} x2="64" y2={guide.chin * 100} stroke="#d8b47c" strokeOpacity="0.55" strokeWidth="1.2" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
+            <line x1="50" y1="0" x2="50" y2="100" stroke="#f7f2ea" strokeOpacity="0.16" strokeWidth="1" strokeDasharray="3 7" vectorEffect="non-scaling-stroke" />
+            <text x="50" y={guide.eye * 100 - 1.4} textAnchor="middle" fill="#d8b47c" fillOpacity="0.9" fontSize="2.2" fontFamily="ui-sans-serif, system-ui" letterSpacing="0.4">
+              EYE LINE
+            </text>
+          </svg>
+        )}
+
+        {hasFeed && overlay === "thirds" && (
+          <svg className={cn("pointer-events-none absolute inset-0 h-full w-full", mirror && "-scale-x-100")} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {[33.333, 66.666].map((p) => (
+              <line key={`v${p}`} x1={p} y1="0" x2={p} y2="100" stroke="#f7f2ea" strokeOpacity="0.16" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            ))}
+            {[33.333, 66.666].map((p) => (
+              <line key={`h${p}`} x1="0" y1={p} x2="100" y2={p} stroke="#f7f2ea" strokeOpacity="0.16" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            ))}
+          </svg>
+        )}
+
+        {/* detected face box */}
+        {hasFeed && face?.face && (
+          <div
+            className="pointer-events-none absolute rounded-[46%] border border-brass-light/55 transition-[left,top,width,height] duration-150 ease-out"
+            style={{
+              left: `${(1 - face.face.cx - face.face.w / 2) * 100}%`,
+              top: `${face.face.headTop * 100}%`,
+              width: `${face.face.w * 100}%`,
+              height: `${face.face.h * 100}%`,
+            }}
+            aria-hidden="true"
+          />
+        )}
+
+        {/* viewfinder chrome */}
+        <div className="pointer-events-none absolute inset-0">
+          <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3.5 text-bone">
+            <div className="flex items-center gap-2 rounded-full bg-ink/45 px-2.5 py-1.5 backdrop-blur-sm">
+              <span className={cn("h-1.5 w-1.5 rounded-full", hasFeed ? "bg-[#e8705a]" : "bg-bone/40")} />
+              <span className="text-[0.5625rem] font-semibold uppercase tracking-[0.18em]">{hasFeed ? "Live" : "Standby"}</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {statusChip && hasFeed && (
+                <span
+                  className={cn(
+                    "rounded-full px-2.5 py-1.5 text-[0.5625rem] font-semibold uppercase tracking-[0.14em] backdrop-blur-sm",
+                    statusChip.tone === "live" && "bg-sage/75 text-bone",
+                    statusChip.tone === "loading" && "bg-ink/50 text-bone/70",
+                    statusChip.tone === "off" && "bg-ink/50 text-bone/62",
+                  )}
+                >
+                  {statusChip.label}
+                </span>
+              )}
+              <span className="rounded-full bg-ink/45 px-2.5 py-1.5 text-[0.5625rem] font-semibold uppercase tracking-[0.18em] backdrop-blur-sm">
+                {label}
+              </span>
+            </div>
+          </div>
+
+          <div className="absolute inset-x-3.5 bottom-3 flex items-end justify-between gap-2 text-bone/65">
+            <span className="text-[0.5625rem] font-medium uppercase tracking-[0.2em]">{sublabel}</span>
+            <span className="flex items-center gap-2.5 text-[0.5625rem] font-medium uppercase tracking-[0.16em]">
+              {SPEEDS.map((s) => (
+                <span key={s} className="hidden sm:inline">{s}</span>
+              ))}
+              <span className="rounded bg-ink/40 px-1.5 py-0.5 backdrop-blur-sm">{qualityLabel}</span>
+            </span>
+          </div>
+
+          {["left-2.5 top-2.5 border-l border-t", "right-2.5 top-2.5 border-r border-t", "left-2.5 bottom-2.5 border-l border-b", "right-2.5 bottom-2.5 border-r border-b"].map((c) => (
+            <span key={c} className={cn("absolute h-3.5 w-3.5 border-bone/25", c)} aria-hidden="true" />
+          ))}
+        </div>
+
+        {flash && <div className="pointer-events-none absolute inset-0 bg-white animate-flash" aria-hidden="true" />}
+      </div>
+
+      {children}
+    </div>
+  );
+}
