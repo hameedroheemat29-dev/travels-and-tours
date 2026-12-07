@@ -193,7 +193,7 @@ export default function PhotoShoot() {
         mask,
         face: faceBox?.face ?? null,
         framing,
-        grade: "film",
+        grade: "camera",
       });
     }
   }, [aspect, backdrop, camera.videoRef, face, framing, uploaded]);
@@ -607,6 +607,7 @@ export default function PhotoShoot() {
               onImport={() => fileRef.current?.click()}
               statusChip={{ label: engine.mask === "ready" ? "Set live" : "Setting up", tone: engine.mask === "ready" ? "live" : "loading" }}
               qualityLabel="LIVE"
+              lowResHint={camera.status === "live" && !camera.sharp}
               backdrops={{
                 items: shootsForStrip,
                 activeId: backdropId,

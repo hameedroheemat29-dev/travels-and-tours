@@ -139,6 +139,10 @@ export default function PassportStudio() {
         face: faceBox,
         framing,
         showRaw: showBg === "raw",
+        // Display-only. The capture below renders with no grade, because a
+        // passport photograph that has been brightened is no longer a
+        // passport photograph.
+        grade: "camera",
       });
     }
 
@@ -465,6 +469,7 @@ export default function PassportStudio() {
               onImport={() => fileRef.current?.click()}
               mirror={mirror}
               qualityLabel={`${spec.pxW} × ${spec.pxH} px`}
+              lowResHint={camera.status === "live" && !camera.sharp}
               statusChip={{
                 label: showBg === "raw" ? "Raw camera" : engine.mask === "ready" ? "Backdrop live" : "Mask loading",
                 tone: showBg === "raw" ? "off" : engine.mask === "ready" ? "live" : "loading",

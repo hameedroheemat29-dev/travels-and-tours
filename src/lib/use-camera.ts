@@ -26,6 +26,13 @@ export type CameraApi = {
   framed: boolean;
   /** true when the embedding frame forbids camera access outright */
   blockedByFrame: boolean;
+  /**
+   * True when the browser agreed to hand us more than the old 720p ceiling.
+   * The passport solve crops a head-and-shoulders box out of the middle of the
+   * sensor, which at 720p is only ~80x107 real pixels — stretched nine times
+   * over to fill the stage. Quantity of pixels is the only honest fix.
+   */
+  sharp: boolean;
 };
 
 /**
@@ -53,6 +60,7 @@ export function useCamera(): CameraApi {
   const [insecure, setInsecure] = useState(false);
   const [framed, setFramed] = useState(false);
   const [blockedByFrame, setBlockedByFrame] = useState(false);
+  const [sharp, setSharp] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -140,18 +148,53 @@ export function useCamera(): CameraApi {
       setError(null);
       try {
         streamRef.current?.getTracks().forEach((t) => t.stop());
-        const constraints: MediaStreamConstraints = {
-          audio: false,
-          video: deviceId
-            ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : {
-                facingMode: "user",
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-                aspectRatio: { ideal: 4 / 3 },
-              },
-        };
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+
+        /*
+         * Ask for resolution in descending order and take the first the device
+         * will actually give us.
+         *
+         * The old ceiling was 1280x720, and that is a quiet ceiling on quality:
+         * the passport crop is a head-and-shoulders box, roughly 80x107 real
+         * pixels at 720p, blown up to fill a 760-wide stage. No amount of CSS
+         * sharpening rescues that. Most phones and modern webcams will hand
+         * over 1920x1080 or more when asked, which takes the same crop to
+         * 120x160 and up — a third of the enlargement.
+         *
+         * OverconstrainedError means the device cannot meet the request, so we
+         * step down rather than dead-ending the whole studio on a webcam that
+         * only does 720p.
+         */
+        const device = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "user" };
+        const ladder: MediaTrackConstraints[] = [
+          { ...device, width: { ideal: 1920 }, height: { ideal: 1080 }, aspectRatio: { ideal: 16 / 9 } },
+          { ...device, width: { ideal: 1600 }, height: { ideal: 1200 }, aspectRatio: { ideal: 4 / 3 } },
+          { ...device, width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 } },
+        ];
+        let stream: MediaStream | null = null;
+        let lastErr: unknown = null;
+        for (const video of ladder) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+            break;
+          } catch (e) {
+            lastErr = e;
+            // A refused permission is not a resolution problem — stop asking.
+            const name = (e as DOMException)?.name;
+            if (name === "NotAllowedError" || name === "SecurityError" || name === "NotFoundError") throw e;
+          }
+        }
+        if (!stream) {
+          // Running the whole ladder out means no resolution suited this
+          // device. "overconstrained" is an API word, not something to show a
+          // person in a photo booth.
+          const name = (lastErr as DOMException)?.name;
+          if (name === "OverconstrainedError") {
+            setStatus("error");
+            setError("This camera won't share a picture size the studio can use. Try another camera or browser.");
+            return;
+          }
+          throw lastErr ?? new Error("No camera available");
+        }
         streamRef.current = stream;
         const track = stream.getVideoTracks()[0];
         if (!track) {
@@ -175,6 +218,7 @@ export function useCamera(): CameraApi {
         }
         const settings = track.getSettings();
         if (settings.deviceId) setActiveDeviceId(settings.deviceId);
+        setSharp((settings.width ?? 0) >= 1600 || (settings.height ?? 0) >= 1000);
         // Best-effort immediate attach; the effect above retries once React has
         // committed the <video> if it wasn't mounted yet.
         const el = videoRef.current;
@@ -244,5 +288,6 @@ export function useCamera(): CameraApi {
     insecure,
     framed,
     blockedByFrame,
+    sharp,
   };
 }
