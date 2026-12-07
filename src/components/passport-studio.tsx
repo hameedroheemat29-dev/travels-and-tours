@@ -45,6 +45,7 @@ export default function PassportStudio() {
   const analyseAt = useRef(0);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const snapRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const faceRef = useRef<FaceSnapshot | null>(null);
   const fallbackMaskRef = useRef<HTMLCanvasElement | null>(null);
@@ -365,6 +366,18 @@ export default function PassportStudio() {
               </svg>
               Import a photo
             </button>
+            <input
+              ref={snapRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="sr-only"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onImport(f);
+                e.target.value = "";
+              }}
+            />
             <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void onImport(f);
@@ -421,6 +434,9 @@ export default function PassportStudio() {
               error={camera.error}
               hasFeed={hasFeed && showBg === "clean" ? true : hasFeed}
               onEnable={() => camera.start()}
+              blockedByFrame={camera.blockedByFrame}
+              onSystemCamera={() => snapRef.current?.click()}
+              onImport={() => fileRef.current?.click()}
               mirror={mirror}
               qualityLabel={`${spec.pxW} × ${spec.pxH} px`}
               statusChip={{

@@ -22,7 +22,26 @@ export type CameraApi = {
   hasMultiple: boolean;
   /** true when the sandbox blocks getUserMedia */
   insecure: boolean;
+  /** true when the app is running inside an <iframe> */
+  framed: boolean;
+  /** true when the embedding frame forbids camera access outright */
+  blockedByFrame: boolean;
 };
+
+/**
+ * Is this document inside a frame?
+ *
+ * Reading `window.top` throws for a cross-origin parent, which is itself proof
+ * of framing — hence the catch returning true rather than false.
+ */
+export function detectFramed(win: Window | null = typeof window === "undefined" ? null : window): boolean {
+  if (!win) return false;
+  try {
+    return win.self !== win.top;
+  } catch {
+    return true;
+  }
+}
 
 export function useCamera(): CameraApi {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -32,10 +51,35 @@ export function useCamera(): CameraApi {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
   const [insecure, setInsecure] = useState(false);
+  const [framed, setFramed] = useState(false);
+  const [blockedByFrame, setBlockedByFrame] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     setInsecure(!window.isSecureContext);
+
+    /*
+     * Cross-origin iframes only get a camera when the embedding page grants it
+     * with allow="camera". Preview panes and embedded dashboards frequently
+     * don't, and the resulting NotAllowedError is indistinguishable from a user
+     * clicking "block" — except that the usual advice ("check your address
+     * bar") is impossible to follow from inside the frame. Detect the frame so
+     * the studio can say something useful and offer a way out.
+     */
+    const isFramed = detectFramed();
+    setFramed(isFramed);
+
+    // Chromium exposes camera permission in a frame. "denied" here means the
+    // policy forbids it, not that the visitor said no.
+    const perms = navigator.permissions;
+    if (isFramed && perms?.query) {
+      perms
+        .query({ name: "camera" as PermissionName })
+        .then((status) => {
+          if (status.state === "denied") setBlockedByFrame(true);
+        })
+        .catch(() => undefined);
+    }
     const onDeviceChange = () => {
       navigator.mediaDevices?.enumerateDevices().then((list) => {
         setDevices(list.filter((d) => d.kind === "videoinput"));
@@ -148,7 +192,18 @@ export function useCamera(): CameraApi {
         const err = e as DOMException;
         if (err.name === "NotAllowedError" || err.name === "SecurityError") {
           setStatus("denied");
-          setError("Camera permission was declined. Allow access in your browser's address bar and try again.");
+          // Inside a frame the block is the parent's policy, not the visitor's
+          // choice — telling them to fix it in an address bar would be a lie.
+          if (detectFramed()) {
+            setBlockedByFrame(true);
+            setError(
+              "This embedded preview doesn't allow camera access. Open the studio in its own tab and the lens will work.",
+            );
+          } else {
+            setError(
+              "Camera permission was declined. Allow access in your browser's address bar and try again.",
+            );
+          }
         } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
           setStatus("unavailable");
           setError("No camera was found on this device.");
@@ -187,5 +242,7 @@ export function useCamera(): CameraApi {
     switchCamera,
     hasMultiple: devices.length > 1,
     insecure,
+    framed,
+    blockedByFrame,
   };
 }

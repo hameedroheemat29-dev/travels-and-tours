@@ -78,6 +78,7 @@ export default function PhotoShoot() {
   const maskerRef = useRef<Masker | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const snapRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const fallbackMaskRef = useRef<HTMLCanvasElement | null>(null);
   const fallbackAt = useRef(0);
@@ -541,7 +542,19 @@ export default function PhotoShoot() {
             </svg>
             Import a photo
           </button>
-          <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(e) => {
+          <input
+              ref={snapRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="sr-only"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onImport(f);
+                e.target.value = "";
+              }}
+            />
+            <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void onImport(f);
             e.target.value = "";
@@ -564,6 +577,9 @@ export default function PhotoShoot() {
               error={camera.error}
               hasFeed={hasFeed}
               onEnable={() => camera.start()}
+              blockedByFrame={camera.blockedByFrame}
+              onSystemCamera={() => snapRef.current?.click()}
+              onImport={() => fileRef.current?.click()}
               statusChip={{ label: engine.mask === "ready" ? "Set live" : "Setting up", tone: engine.mask === "ready" ? "live" : "loading" }}
               qualityLabel="LIVE"
             >

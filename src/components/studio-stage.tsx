@@ -36,6 +36,11 @@ type Props = {
   statusChip?: { label: string; tone: "live" | "loading" | "off" };
   mirror?: boolean;
   idleHint?: string;
+  /** the embedding page forbids camera access — offer the ways around it */
+  blockedByFrame?: boolean;
+  /** open the device camera app instead of getUserMedia */
+  onSystemCamera?: () => void;
+  onImport?: () => void;
 };
 
 const SPEEDS = ["1/125", "1/160", "f 2.8", "ISO 200"];
@@ -60,6 +65,9 @@ export default function StudioStage({
   statusChip,
   mirror = true,
   idleHint,
+  blockedByFrame = false,
+  onSystemCamera,
+  onImport,
 }: Props) {
   const [flash, setFlash] = useState(false);
 
@@ -129,7 +137,13 @@ export default function StudioStage({
             </div>
             <div className="max-w-[24rem]">
               <p className="font-display text-[1.35rem] leading-tight text-bone">
-                {denied ? "Camera access is off" : requesting ? "Opening the lens" : "The lens is closed"}
+                {blockedByFrame
+                  ? "The camera is blocked here"
+                  : denied
+                    ? "Camera access is off"
+                    : requesting
+                      ? "Opening the lens"
+                      : "The lens is closed"}
               </p>
               <p className="mt-2 text-[0.8125rem] leading-relaxed text-bone/70">
                 {error ??
@@ -137,10 +151,23 @@ export default function StudioStage({
                     ? "Spotlights on. This takes a second."
                     : "Allow camera access to step in. Nothing is recorded, stored on a server, or uploaded.")}
               </p>
-              {denied && (
+              {denied && !blockedByFrame && (
                 <p className="mt-3 rounded-xl border border-bone/15 bg-bone/5 px-3 py-2 text-left text-[0.6875rem] leading-relaxed text-bone/70">
                   Tip: click the camera or lock icon in your address bar → set Camera to “Allow” → reload this page.
                 </p>
+              )}
+              {blockedByFrame && (
+                <div className="mt-3 space-y-2 rounded-xl border border-bone/15 bg-bone/5 px-3 py-2.5 text-left">
+                  <p className="text-[0.6875rem] leading-relaxed text-bone/70">
+                    This page is running inside an embedded preview that doesn&apos;t pass camera
+                    permission through. Opening it in its own tab fixes that. In the meantime both of
+                    these work right here:
+                  </p>
+                  <ul className="space-y-1 text-[0.6875rem] leading-relaxed text-bone/62">
+                    <li>· <span className="text-bone/85">Use an existing photo</span> — any JPG or PNG from this device.</li>
+                    <li>· <span className="text-bone/85">Open the camera app</span> — it hands the shot straight back to the studio.</li>
+                  </ul>
+                </div>
               )}
             </div>
             <button
@@ -149,13 +176,40 @@ export default function StudioStage({
               disabled={requesting}
               className="focus-ring group inline-flex items-center gap-2 rounded-full bg-bone px-5 py-2.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-paper disabled:opacity-60"
             >
-              {requesting ? "Requesting…" : denied ? "Try again" : "Turn the camera on"}
+              {requesting ? "Requesting…" : blockedByFrame ? "Try the lens anyway" : denied ? "Try again" : "Turn the camera on"}
               <svg width="13" height="13" viewBox="0 0 14 14" fill="none" className="transition-transform group-hover:translate-x-0.5">
                 <path d="M2 7h9M7.5 3 11.5 7l-4 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
+            {blockedByFrame && (onSystemCamera || onImport) && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {onSystemCamera && (
+                  <button
+                    type="button"
+                    onClick={onSystemCamera}
+                    className="focus-ring inline-flex items-center gap-2 rounded-full border border-bone/30 bg-bone/10 px-4 py-2.5 text-[0.75rem] font-semibold text-bone backdrop-blur transition-colors hover:bg-bone/20"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M4 8.5h2.6L8.2 6h7.6l1.6 2.5H20v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                      <circle cx="12" cy="13" r="3.2" stroke="currentColor" strokeWidth="1.5" />
+                    </svg>
+                    Open the camera app
+                  </button>
+                )}
+                {onImport && (
+                  <button
+                    type="button"
+                    onClick={onImport}
+                    className="focus-ring inline-flex items-center gap-2 rounded-full border border-bone/30 bg-bone/10 px-4 py-2.5 text-[0.75rem] font-semibold text-bone backdrop-blur transition-colors hover:bg-bone/20"
+                  >
+                    Use an existing photo
+                  </button>
+                )}
+              </div>
+            )}
+
             <p className="text-[0.625rem] uppercase tracking-[0.18em] text-bone/55">
-              {idleHint ?? "or import a photo from your device"}
+              {blockedByFrame ? "or open this page in its own tab" : idleHint ?? "or import a photo from your device"}
             </p>
           </div>
         )}
