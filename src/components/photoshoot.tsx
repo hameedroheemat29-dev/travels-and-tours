@@ -28,6 +28,7 @@ import { ada } from "@/lib/voice";
 import { shootCues } from "@/lib/cues";
 import { shootCoach } from "@/lib/checklist";
 import StudioStage from "./studio-stage";
+import EngineChip, { type EngineState } from "./engine-chip";
 import AdaCoach from "./ada-coach";
 
 const aspectChoices = [
@@ -54,7 +55,10 @@ export default function PhotoShoot() {
   const [shot, setShot] = useState<Shot | null>(null);
   const [recent, setRecent] = useState<Shot[]>([]);
   const { message: toast, show: setToast, clear: clearToast } = useToast();
-  const [engine, setEngine] = useState({ fd: "loading", mask: "loading" });
+  const [engine, setEngine] = useState<{ fd: EngineState; mask: EngineState }>({
+    fd: "loading",
+    mask: "loading",
+  });
   const [uploaded, setUploaded] = useState<HTMLCanvasElement | null>(null);
   const [posing, setPosing] = useState<string | null>(null);
   const lastFrameRef = useRef<HTMLCanvasElement | null>(null);
@@ -95,20 +99,28 @@ export default function PhotoShoot() {
   const shootBackdrops = useMemo(() => backdrops.filter((b) => b.group === "shoot"), []);
   const hasFeed = camera.status === "live" || !!uploaded;
 
-  useEffect(() => {
-    let cancelled = false;
-    const t = new FaceTracker();
-    const m = new Masker();
-    trackerRef.current = t;
-    maskerRef.current = m;
-    t.init().then(() => !cancelled && setEngine((e) => ({ ...e, fd: t.ready ? "ready" : "failed" })));
-    m.init().then(() => !cancelled && setEngine((e) => ({ ...e, mask: m.ready ? "ready" : "failed" })));
-    return () => {
-      cancelled = true;
-      t.close();
-      m.close();
-    };
+  const bootEngines = useCallback((only?: "fd" | "mask") => {
+    if (only !== "mask") {
+      const t = trackerRef.current ?? new FaceTracker();
+      trackerRef.current = t;
+      setEngine((e) => ({ ...e, fd: "loading" }));
+      t.init().then(() => setEngine((e) => ({ ...e, fd: t.ready ? "ready" : "failed" })));
+    }
+    if (only !== "fd") {
+      const m = maskerRef.current ?? new Masker();
+      maskerRef.current = m;
+      setEngine((e) => ({ ...e, mask: "loading" }));
+      m.init().then(() => setEngine((e) => ({ ...e, mask: m.ready ? "ready" : "failed" })));
+    }
   }, []);
+
+  useEffect(() => {
+    bootEngines();
+    return () => {
+      trackerRef.current?.close();
+      maskerRef.current?.close();
+    };
+  }, [bootEngines]);
 
   useEffect(() => {
     setSupport(probeRecorder());
@@ -511,14 +523,8 @@ export default function PhotoShoot() {
             <span className="text-ink">Photo shoot</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.5625rem] font-semibold uppercase tracking-[0.14em]", engine.fd === "ready" ? "border-sage/30 bg-sage/10 text-sage" : "border-line bg-bone text-ink-mute")}>
-              <span className={cn("h-1.5 w-1.5 rounded-full", engine.fd === "ready" ? "bg-sage" : "bg-brass animate-pulse")} />
-              Subject engine {engine.fd}
-            </span>
-            <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.5625rem] font-semibold uppercase tracking-[0.14em]", engine.mask === "ready" ? "border-sage/30 bg-sage/10 text-sage" : "border-line bg-bone text-ink-mute")}>
-              <span className={cn("h-1.5 w-1.5 rounded-full", engine.mask === "ready" ? "bg-sage" : "bg-brass animate-pulse")} />
-              Set builder {engine.mask}
-            </span>
+            <EngineChip label="Subject engine" state={engine.fd} onRetry={() => bootEngines("fd")} />
+            <EngineChip label="Set builder" state={engine.mask} onRetry={() => bootEngines("mask")} />
             <span className="hidden text-[0.5625rem] font-medium uppercase tracking-[0.14em] text-ink-mute sm:inline">on-device · nothing uploaded</span>
           </div>
         </div>

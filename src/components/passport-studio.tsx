@@ -16,6 +16,7 @@ import { saveCapture } from "@/lib/print";
 import { passportCues, importCues } from "@/lib/cues";
 import StudioStage, { type StageGuide } from "./studio-stage";
 import AdaCoach from "./ada-coach";
+import EngineChip from "./engine-chip";
 import ChecklistPanel from "./checklist-panel";
 
 const PREVIEW_WIDTH = 760;
@@ -68,20 +69,28 @@ export default function PassportStudio() {
   }, [backdrop, spec]);
 
   /* ---------------- engine boot ---------------- */
-  useEffect(() => {
-    let cancelled = false;
-    const tracker = new FaceTracker();
-    const masker = new Masker();
-    trackerRef.current = tracker;
-    maskerRef.current = masker;
-    tracker.init().then(() => !cancelled && setEngine((e) => ({ ...e, fd: tracker.ready ? "ready" : "failed" })));
-    masker.init().then(() => !cancelled && setEngine((e) => ({ ...e, mask: masker.ready ? "ready" : "failed" })));
-    return () => {
-      cancelled = true;
-      tracker.close();
-      masker.close();
-    };
+  const bootEngines = useCallback((only?: "fd" | "mask") => {
+    if (only !== "mask") {
+      const tracker = trackerRef.current ?? new FaceTracker();
+      trackerRef.current = tracker;
+      setEngine((e) => ({ ...e, fd: "loading" }));
+      tracker.init().then(() => setEngine((e) => ({ ...e, fd: tracker.ready ? "ready" : "failed" })));
+    }
+    if (only !== "fd") {
+      const masker = maskerRef.current ?? new Masker();
+      maskerRef.current = masker;
+      setEngine((e) => ({ ...e, mask: "loading" }));
+      masker.init().then(() => setEngine((e) => ({ ...e, mask: masker.ready ? "ready" : "failed" })));
+    }
   }, []);
+
+  useEffect(() => {
+    bootEngines();
+    return () => {
+      trackerRef.current?.close();
+      maskerRef.current?.close();
+    };
+  }, [bootEngines]);
 
   /* ---------------- live render loop ---------------- */
   const draw = useCallback(async () => {
@@ -337,8 +346,8 @@ export default function PassportStudio() {
             <span className="text-ink">Passport space</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <EngineChip label="Face engine" state={engine.fd} />
-            <EngineChip label="Backdrop engine" state={engine.mask} />
+            <EngineChip label="Face engine" state={engine.fd} onRetry={() => bootEngines("fd")} />
+            <EngineChip label="Backdrop engine" state={engine.mask} onRetry={() => bootEngines("mask")} />
             <span className="hidden text-[0.5625rem] font-medium uppercase tracking-[0.14em] text-ink-mute sm:inline">
               on-device · nothing uploaded
             </span>
@@ -728,22 +737,6 @@ export default function PassportStudio() {
         </div>
       )}
     </div>
-  );
-}
-
-function EngineChip({ label, state }: { label: string; state: "loading" | "ready" | "failed" }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[0.5625rem] font-semibold uppercase tracking-[0.14em]",
-        state === "ready" && "border-sage/30 bg-sage/10 text-sage",
-        state === "loading" && "border-line bg-bone text-ink-mute",
-        state === "failed" && "border-ember/25 bg-ember/5 text-ember",
-      )}
-    >
-      <span className={cn("h-1.5 w-1.5 rounded-full", state === "ready" && "bg-sage", state === "loading" && "bg-brass animate-pulse", state === "failed" && "bg-ember")} />
-      {label} {state}
-    </span>
   );
 }
 
