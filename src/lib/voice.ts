@@ -52,7 +52,12 @@ export class AdaVoice {
   speaking = false;
 
   supported(): boolean {
-    return typeof window !== "undefined" && "speechSynthesis" in window;
+    return (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      !!window.speechSynthesis &&
+      typeof window.SpeechSynthesisUtterance === "function"
+    );
   }
 
   get enabled() {
@@ -82,7 +87,12 @@ export class AdaVoice {
     if (!this.supported() || this.ready) return;
     this.pref = loadVoicePref();
     const pick = () => {
-      const all = window.speechSynthesis.getVoices();
+      let all: SpeechSynthesisVoice[] = [];
+      try {
+        all = window.speechSynthesis.getVoices();
+      } catch {
+        return;
+      }
       if (!all.length) return;
       const saved = this.pref.voiceURI ? all.find((v) => v.voiceURI === this.pref.voiceURI) : null;
       if (saved) {
@@ -142,9 +152,28 @@ export class AdaVoice {
       onEnd?.();
       return Promise.resolve(false);
     }
-    const synth = window.speechSynthesis;
-    if (interrupt) synth.cancel();
-    const u = new SpeechSynthesisUtterance(text);
+    /*
+     * Speech is a garnish, never a prerequisite. Callers fire speak() from
+     * click handlers, so anything that escapes here takes the button's own
+     * behaviour down with it — a capture that returns no photo because the
+     * browser lacked a voice. Every browser-level call is guarded and failure
+     * degrades to "said nothing".
+     */
+    let u: SpeechSynthesisUtterance;
+    let synth: SpeechSynthesis;
+    try {
+      synth = window.speechSynthesis;
+      if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
+        onEnd?.();
+        return Promise.resolve(false);
+      }
+      if (interrupt) synth.cancel();
+      u = new window.SpeechSynthesisUtterance(text);
+    } catch {
+      this.speaking = false;
+      onEnd?.();
+      return Promise.resolve(false);
+    }
     if (this.voice) u.voice = this.voice;
     u.lang = this.voice?.lang ?? "en-GB";
     u.rate = rate ?? this.pref.rate;
@@ -176,9 +205,12 @@ export class AdaVoice {
   }
 
   stop() {
-    if (!this.supported()) return;
-    window.speechSynthesis.cancel();
     this.speaking = false;
+    try {
+      if (this.supported()) window.speechSynthesis.cancel();
+    } catch {
+      /* nothing was speaking */
+    }
   }
 
   cancel() {

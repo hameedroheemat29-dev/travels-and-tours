@@ -31,7 +31,10 @@ type Props = {
  * autoplay rules (needs one tap), shows the same words as captions, and lets
  * the visitor retime or mute her at any moment.
  */
-export default function AdaCoach({ cues, statusLine, active, onCueChange, className, compact }: Props) {
+/** Never let a missing cue list take the whole studio down with it. */
+const EMPTY_CUES: Cue[] = [];
+
+export default function AdaCoach({ cues = EMPTY_CUES, statusLine, active, onCueChange, className, compact }: Props) {
   const [pref, setPref] = useState<VoicePref>({ enabled: true, rate: 0.94, voiceURI: null });
   const [unlocked, setUnlocked] = useState(false);
   const [playing, setPlaying] = useState(false);

@@ -11,6 +11,8 @@ export default function RevealObserver() {
   useEffect(() => {
     if (done.current) return;
     done.current = true;
+    // Only now do revealed sections start hidden — see globals.css.
+    document.documentElement.classList.add("js-ready");
     const nodes = Array.from(document.querySelectorAll<HTMLElement>(".reveal"));
     if (!("IntersectionObserver" in window)) {
       nodes.forEach((n) => n.classList.add("is-visible"));
@@ -28,6 +30,12 @@ export default function RevealObserver() {
       { rootMargin: "0px 0px -12% 0px", threshold: 0.08 },
     );
     nodes.forEach((n) => io.observe(n));
+    // Anything already on screen should not wait for a scroll nudge.
+    requestAnimationFrame(() => {
+      nodes.forEach((n) => {
+        if (n.getBoundingClientRect().top < window.innerHeight) n.classList.add("is-visible");
+      });
+    });
     return () => io.disconnect();
   }, []);
   return null;

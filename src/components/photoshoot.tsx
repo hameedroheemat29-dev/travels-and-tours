@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { backdrops, backdropsById } from "@/lib/backdrops";
+import { useToast } from "@/lib/use-toast";
 import { backdropCss } from "@/lib/paint";
 import { cn } from "@/lib/classes";
 import { renderFrame, composeCard, type Framing } from "@/lib/composite";
@@ -52,7 +53,7 @@ export default function PhotoShoot() {
   const [flashKey, setFlashKey] = useState(0);
   const [shot, setShot] = useState<Shot | null>(null);
   const [recent, setRecent] = useState<Shot[]>([]);
-  const [toast, setToast] = useState<string | null>(null);
+  const { message: toast, show: setToast, clear: clearToast } = useToast();
   const [engine, setEngine] = useState({ fd: "loading", mask: "loading" });
   const [uploaded, setUploaded] = useState<HTMLCanvasElement | null>(null);
   const [posing, setPosing] = useState<string | null>(null);
@@ -465,11 +466,24 @@ export default function PhotoShoot() {
     }
     const img = new Image();
     const url = URL.createObjectURL(file);
-    await new Promise<void>((res, rej) => {
-      img.onload = () => res();
-      img.onerror = () => rej(new Error("decode"));
+    // Decode must succeed before anything downstream trusts img.width. The
+    // previous version caught the error and kept going, so a corrupt file
+    // produced a blank canvas and then overwrote the error with "Imported".
+    const ok = await new Promise<boolean>((resolve) => {
+      const done = (v: boolean) => {
+        clearTimeout(timer);
+        resolve(v);
+      };
+      const timer = setTimeout(() => done(false), 12000);
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
       img.src = url;
-    }).catch(() => setToast("That image couldn't be read."));
+    });
+    if (!ok) {
+      URL.revokeObjectURL(url);
+      setToast("That image couldn't be read. Try a JPG or PNG.");
+      return;
+    }
     const maxSide = 1600;
     const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
     const c = document.createElement("canvas");
@@ -1044,11 +1058,22 @@ export default function PhotoShoot() {
       </div>
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 animate-fade-up rounded-xl border border-line bg-ink px-4 py-3 text-[0.8125rem] text-bone shadow-lift">
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-5 left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 animate-fade-up rounded-xl border border-line bg-ink px-4 py-3 text-[0.8125rem] text-bone shadow-lift"
+        >
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brass-light" aria-hidden="true" />
             <p className="flex-1">{toast}</p>
-            <button type="button" onClick={() => setToast(null)} aria-label="Dismiss" className="text-bone/62 hover:text-bone">✕</button>
+            <button
+              type="button"
+              onClick={clearToast}
+              aria-label="Dismiss"
+              className="pointer-events-auto -m-1 shrink-0 rounded p-1 text-bone/62 transition-colors hover:text-bone"
+            >
+              ✕
+            </button>
           </div>
         </div>
       )}

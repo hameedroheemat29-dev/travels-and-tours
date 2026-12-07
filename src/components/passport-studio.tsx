@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { downloadSingle, downloadPrintSheet, sheetCapacity } from "@/lib/print";
+import { useToast } from "@/lib/use-toast";
 import { backdrops, backdropsById } from "@/lib/backdrops";
 import { cn } from "@/lib/classes";
 import { evaluateChecklist } from "@/lib/checklist";
@@ -31,7 +32,7 @@ export default function PassportStudio() {
   const [captured, setCaptured] = useState<{ dataUrl: string; at: number } | null>(null);
   const [uploaded, setUploaded] = useState<HTMLCanvasElement | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const { message: toast, show: setToast, clear: clearToast } = useToast();
   const [engine, setEngine] = useState<{ fd: "loading" | "ready" | "failed"; mask: "loading" | "ready" | "failed" }>({
     fd: "loading",
     mask: "loading",
@@ -243,11 +244,18 @@ export default function PassportStudio() {
     }
     const img = new Image();
     const url = URL.createObjectURL(file);
-    const ok = await new Promise<boolean>((resolve) => {
-      img.onload = () => resolve(true);
-      img.onerror = () => resolve(false);
-      img.src = url;
-    });
+    // A decode that never resolves would leave the button dead with no
+      // explanation. Cap it and treat silence as a failure.
+      const ok = await new Promise<boolean>((resolve) => {
+        const done = (v: boolean) => {
+          clearTimeout(timer);
+          resolve(v);
+        };
+        const timer = setTimeout(() => done(false), 12000);
+        img.onload = () => done(true);
+        img.onerror = () => done(false);
+        img.src = url;
+      });
     if (!ok) {
       setToast("That image could not be read.");
       URL.revokeObjectURL(url);
@@ -684,11 +692,22 @@ export default function PassportStudio() {
       </div>
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 animate-fade-up rounded-xl border border-line bg-ink px-4 py-3 text-[0.8125rem] text-bone shadow-lift">
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-5 left-1/2 z-50 w-[min(92vw,26rem)] -translate-x-1/2 animate-fade-up rounded-xl border border-line bg-ink px-4 py-3 text-[0.8125rem] text-bone shadow-lift"
+        >
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brass-light" aria-hidden="true" />
             <p className="flex-1">{toast}</p>
-            <button type="button" onClick={() => setToast(null)} aria-label="Dismiss" className="text-bone/62 hover:text-bone">✕</button>
+            <button
+              type="button"
+              onClick={clearToast}
+              aria-label="Dismiss"
+              className="pointer-events-auto -m-1 shrink-0 rounded p-1 text-bone/62 transition-colors hover:text-bone"
+            >
+              ✕
+            </button>
           </div>
         </div>
       )}
