@@ -7,6 +7,7 @@ import { useToast } from "@/lib/use-toast";
 import { backdrops, backdropsById } from "@/lib/backdrops";
 import { cn } from "@/lib/classes";
 import { evaluateChecklist } from "@/lib/checklist";
+import { PostureVoice } from "@/lib/posture-voice";
 import { defaultFraming, renderFrame, type Framing } from "@/lib/composite";
 import { analyseFrame, FaceTracker, Masker, chromaKeyMask, type FaceSnapshot, type LumaStats } from "@/lib/vision";
 import { passportSpecs, bgSwatch } from "@/lib/studio";
@@ -41,6 +42,8 @@ export default function PassportStudio() {
   const [mirror, setMirror] = useState(true);
 
   const trackerRef = useRef<FaceTracker | null>(null);
+  const postureVoice = useRef<PostureVoice | null>(null);
+  if (!postureVoice.current) postureVoice.current = new PostureVoice();
   const maskerRef = useRef<Masker | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const analyseAt = useRef(0);
@@ -171,6 +174,20 @@ export default function PassportStudio() {
       }),
     [spec, face, luma, backdropCompliant, showBg, engine.fd],
   );
+
+  /*
+   * Ada speaks when the posture actually changes — a check tipping into fail is
+   * the moment her instruction is useful. A timer can't know that; the
+   * checklist can. Muted visitors get silence, and the effect is cheap enough
+   * to sit on the same cadence as the face snapshot updates.
+   */
+  useEffect(() => {
+    if (!hasFeed) {
+      postureVoice.current?.reset();
+      return;
+    }
+    postureVoice.current?.observe(checklist.checks, { active: hasFeed });
+  }, [hasFeed, checklist]);
 
   const statusLine = useMemo(() => {
     if (!hasFeed) return "";
@@ -598,7 +615,12 @@ export default function PassportStudio() {
 
           {/* right rail */}
           <div className="space-y-4">
-            <AdaCoach cues={cues} statusLine={statusLine} active={hasFeed} />
+            <AdaCoach
+              cues={cues}
+              statusLine={statusLine}
+              active={hasFeed}
+              onEnabledChange={(on) => postureVoice.current?.setMuted(!on)}
+            />
 
             <ChecklistPanel checklist={checklist} />
 

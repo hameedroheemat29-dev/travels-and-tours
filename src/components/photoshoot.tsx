@@ -6,7 +6,7 @@ import { backdrops, backdropsById } from "@/lib/backdrops";
 import { useToast } from "@/lib/use-toast";
 import { backdropCss } from "@/lib/paint";
 import { cn } from "@/lib/classes";
-import { renderFrame, composeCard, type Framing } from "@/lib/composite";
+import { renderFrame, composeCard, shootFraming, type Framing } from "@/lib/composite";
 import { analyseFrame, FaceTracker, Masker, chromaKeyMask, type FaceSnapshot, type LumaStats, type PhotoAnalysis } from "@/lib/vision";
 import { classify, type Classification } from "@/lib/classify";
 import { occasions } from "@/lib/studio";
@@ -91,12 +91,30 @@ export default function PhotoShoot() {
   const preset = clipPresets.find((p) => p.id === presetId) ?? clipPresets[0];
   const aspect = aspectChoices.find((a) => a.id === aspectId)?.ratio ?? 4 / 5;
 
+  // Head-to-toe, not head-and-shoulders. The preset lives in composite.ts so
+  // the two studios can never quietly drift back into the same crop.
   const framing: Framing = useMemo(
-    () => ({ headFraction: 0.42, eyeFromBottom: 0.52, zoom, nudgeY: nudge, fallbackFill: 0.92, auto: 0.75 }),
+    () => ({ ...shootFraming, zoom, nudgeY: nudge }),
     [zoom, nudge],
   );
 
+  // Where the head should sit in the finished frame. Mirrors the anchor maths in
+  // computeGeometry (crown pinned to crownMargin) so the guide does not lie.
+  const guide = useMemo(() => {
+    const headTop = framing.crownMargin ?? 0.05;
+    const headSpan = framing.headFraction;
+    const chin = headTop + headSpan;
+    return { headTop, chin, eye: headTop + headSpan * 0.42, radius: headSpan * 0.24 };
+  }, [framing.crownMargin, framing.headFraction]);
+
   const shootBackdrops = useMemo(() => backdrops.filter((b) => b.group === "shoot"), []);
+
+  // What the in-stage strip shows. Solid sets render as their flat colour,
+  // painted sets as their gradient, so the chips read like actual swatches.
+  const shootsForStrip = useMemo(
+    () => shootBackdrops.map((b) => ({ id: b.id, name: b.name, swatch: backdropCss(b) })),
+    [shootBackdrops],
+  );
   const hasFeed = camera.status === "live" || !!uploaded;
 
   const bootEngines = useCallback((only?: "fd" | "mask") => {
@@ -576,7 +594,8 @@ export default function PhotoShoot() {
               aspect={aspect}
               label={backdrop.name}
               sublabel={`${aspectId} · ${backdrop.kind === "solid" ? "flat set" : "painted set"}`}
-              overlay="thirds"
+              overlay="fullbody"
+              guide={guide}
               flashKey={flashKey}
               face={face}
               status={camera.status}
@@ -588,6 +607,11 @@ export default function PhotoShoot() {
               onImport={() => fileRef.current?.click()}
               statusChip={{ label: engine.mask === "ready" ? "Set live" : "Setting up", tone: engine.mask === "ready" ? "live" : "loading" }}
               qualityLabel="LIVE"
+              backdrops={{
+                items: shootsForStrip,
+                activeId: backdropId,
+                onPick: setBackdropId,
+              }}
             >
               
             </StudioStage>

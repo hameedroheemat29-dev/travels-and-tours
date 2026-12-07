@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/classes";
 import type { FaceSnapshot } from "@/lib/vision";
 
-export type OverlayKind = "passport" | "thirds" | "none";
+export type OverlayKind = "passport" | "thirds" | "fullbody" | "none";
 
 export type StageGuide = { headTop: number; chin: number; eye: number; radius: number };
 
@@ -41,6 +41,16 @@ type Props = {
   /** open the device camera app instead of getUserMedia */
   onSystemCamera?: () => void;
   onImport?: () => void;
+  /**
+   * Backdrop strip rendered inside the viewfinder. A picker below the fold is
+   * a picker people never find, and choosing the set is half of the portrait
+   * sitting, so it belongs on the stage.
+   */
+  backdrops?: {
+    items: { id: string; name: string; swatch: string }[];
+    activeId: string;
+    onPick: (id: string) => void;
+  };
 };
 
 const SPEEDS = ["1/125", "1/160", "f 2.8", "ISO 200"];
@@ -68,6 +78,7 @@ export default function StudioStage({
   blockedByFrame = false,
   onSystemCamera,
   onImport,
+  backdrops,
 }: Props) {
   const [flash, setFlash] = useState(false);
 
@@ -253,6 +264,42 @@ export default function StudioStage({
           </svg>
         )}
 
+        {/*
+          Full-body guide. The passport overlay measures a head against a
+          centimetre grid; this one does the opposite job — it shows you the
+          whole body, so you can see whether your feet are actually in the
+          photograph before you take it.
+        */}
+        {hasFeed && overlay === "fullbody" && guide && (
+          <svg
+            className={cn("pointer-events-none absolute inset-0 h-full w-full", mirror && "-scale-x-100")}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {/* crown + feet bands, so framing is obvious at a glance */}
+            <rect x="0" y="0" width="100" height={guide.headTop * 100} fill="#d8b47c" fillOpacity="0.05" />
+            <rect x="0" y={guide.chin * 100} width="100" height="100" fill="#0f0c0a" fillOpacity="0.03" />
+
+            <line x1="0" y1={guide.headTop * 100} x2="100" y2={guide.headTop * 100}
+              stroke="#d8b47c" strokeOpacity="0.55" strokeWidth="1" strokeDasharray="4 6" vectorEffect="non-scaling-stroke" />
+            <line x1="0" y1={guide.chin * 100} x2="100" y2={guide.chin * 100}
+              stroke="#f7f2ea" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="2 8" vectorEffect="non-scaling-stroke" />
+
+            {/* centre plumb line — pose against it */}
+            <line x1="50" y1="0" x2="50" y2="100" stroke="#f7f2ea" strokeOpacity="0.13" strokeWidth="1" strokeDasharray="3 9" vectorEffect="non-scaling-stroke" />
+
+            {/* head circle at the crown band */}
+            <ellipse cx="50" cy={((guide.headTop + guide.chin) / 2) * 100}
+              rx={guide.radius * 100} ry={((guide.chin - guide.headTop) / 2) * 100}
+              fill="none" stroke="#d8b47c" strokeOpacity="0.6" strokeWidth="1.1"
+              strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
+
+            <text x="2" y={guide.headTop * 100 - 1.2} fill="#d8b47c" fillOpacity="0.8" fontSize="2" fontFamily="ui-sans-serif, system-ui" letterSpacing="0.4">HEAD</text>
+            <text x="2" y="97.5" fill="#f7f2ea" fillOpacity="0.45" fontSize="2" fontFamily="ui-sans-serif, system-ui" letterSpacing="0.4">FEET</text>
+          </svg>
+        )}
+
         {hasFeed && overlay === "thirds" && (
           <svg className={cn("pointer-events-none absolute inset-0 h-full w-full", mirror && "-scale-x-100")} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
             {[33.333, 66.666].map((p) => (
@@ -318,6 +365,39 @@ export default function StudioStage({
             <span key={c} className={cn("absolute h-3.5 w-3.5 border-bone/25", c)} aria-hidden="true" />
           ))}
         </div>
+
+        {/* in-stage backdrop strip — the set is part of the sitting, so it
+            lives on the glass rather than three scrolls below it */}
+        {backdrops && backdrops.items.length > 0 && (
+          <div className="absolute inset-x-0 bottom-0 p-3">
+            <div className="flex items-end gap-2">
+              <span className="shrink-0 rounded-full bg-ink/55 px-2.5 py-1.5 text-[0.5625rem] font-semibold uppercase tracking-[0.14em] text-bone backdrop-blur-sm">
+                Set
+              </span>
+              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {backdrops.items.map((b) => {
+                  const on = b.id === backdrops.activeId;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => backdrops.onPick(b.id)}
+                      aria-pressed={on}
+                      title={b.name}
+                      className={cn(
+                        "focus-ring relative h-9 w-9 shrink-0 overflow-hidden rounded-full border transition-transform",
+                        on ? "scale-110 border-bone ring-2 ring-brass" : "border-bone/35 hover:border-bone/70",
+                      )}
+                    >
+                      <span className="absolute inset-0" style={{ background: b.swatch }} aria-hidden="true" />
+                      <span className="sr-only">{b.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
 
         {flash && <div className="pointer-events-none absolute inset-0 bg-white animate-flash" aria-hidden="true" />}
       </div>

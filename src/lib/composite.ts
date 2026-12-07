@@ -24,6 +24,19 @@ export type Framing = {
   fallbackFill: number;
   /** 0..1 — how strongly auto-framing follows the detected face */
   auto: number;
+  /**
+   * What the crop is solved against.
+   *  "eye"   — weld the eye line to the guide. Passport: officers measure it.
+   *  "crown" — pin the top of the head, let the body fall where it may.
+   */
+  anchor?: "eye" | "crown";
+  /** anchor="crown": margin above the crown, as a fraction of crop height */
+  crownMargin?: number;
+  /**
+   * Portrait framing. When set, the crop is not allowed to dip below the top
+   * of the frame chasing an eye line, so a head-to-toe shot keeps the feet in.
+   */
+  fullBody?: boolean;
 };
 
 export const defaultFraming: Framing = {
@@ -33,6 +46,35 @@ export const defaultFraming: Framing = {
   nudgeY: 0,
   fallbackFill: 0.94,
   auto: 1,
+  anchor: "eye",
+};
+
+/**
+ * The two studios frame for different things, and that difference is the
+ * product, not a setting.
+ *
+ *   passport — head and shoulders, solved so the head fills 50–69% of the
+ *              frame and the eyes land on the official guide. Nothing else
+ *              is in the photograph, which is what the authority wants.
+ *   shoot    — head to toe, the whole person in the set. The head is pinned
+ *              near the top and the crop reaches down to the feet, so the
+ *              pose, the clothes and the painted backdrop all carry.
+ */
+export const passportFraming: Framing = { ...defaultFraming };
+
+export const shootFraming: Framing = {
+  // A head-to-toe sitting puts the head at roughly a tenth of the frame. Asking
+  // for anything more (0.13 was still a half-body crop on a portrait aspect)
+  // makes the crop run out of sensor before it reaches the feet.
+  headFraction: 0.095,
+  eyeFromBottom: 0.88,
+  zoom: 1,
+  nudgeY: 0,
+  fallbackFill: 0.9,
+  auto: 0.7,
+  anchor: "crown",
+  crownMargin: 0.05,
+  fullBody: true,
 };
 
 /**
@@ -82,11 +124,18 @@ export function computeGeometry(
     const boxEyeY = (face.headTop + face.h * EYES) * vh;
     eyeY = boxEyeY;
 
-    // crop height that yields the requested head fraction (crown → chin)
+    // crop height that yields the requested head fraction (crown → chin).
+    // Floor is low on purpose: head-to-toe framing puts the head at roughly a
+    // tenth of the frame, and clamping at 0.2 made a full-body shot impossible.
     const headPx = faceH * (1 + CROWN);
-    const wantH = headPx / Math.max(0.2, Math.min(0.85, f.headFraction));
-    // don't crop so hard that the export turns to mush
-    const minH = Math.min(maxH, Math.max(vh * 0.42, 460));
+    const wantH = headPx / Math.max(0.06, Math.min(0.85, f.headFraction));
+    // Don't crop so hard the export turns to mush — but express that as a
+    // fraction of the source, not a fixed pixel count. The old 460px floor was
+    // larger than the crop a passport head actually wants (wantH can be ~135px
+    // from a 720p webcam), so it silently overrode the requested head height
+    // and every frame came back as a half-body shot.
+    const minH = Math.min(maxH, vh * 0.2);
+    // Only the zoom may trim further; the head-size solver is never overridden.
     cropH = Math.min(maxH, Math.max(minH, wantH / Math.max(0.7, f.zoom)));
   } else {
     cropH = Math.min(maxH, (vh * Math.min(1, Math.max(0.45, f.fallbackFill))) / Math.max(0.7, f.zoom));
@@ -109,17 +158,43 @@ export function computeGeometry(
 
   if (hasFace && face && eyeY !== null) {
     const crownY = (face.headTop - face.h * CROWN) * vh;
-    const eyeFromTop = 1 - f.eyeFromBottom;
-    // try to put the eye line exactly on the guide
-    const desiredEyeY = cropH * eyeFromTop;
-    // and keep a sane crown margin (~8% of the frame)
-    const crownMargin = Math.max(0.05, Math.min(0.14, 1 - f.eyeFromBottom - f.headFraction * 0.55));
-    const desiredCrownY = cropH * crownMargin;
 
-    const syFromEye = eyeY - desiredEyeY;
-    const syFromCrown = crownY - desiredCrownY;
-    // weight the eye line more heavily: it is the measurement officers read
-    sy = syFromEye * 0.68 + syFromCrown * 0.32;
+    // How should the head sit in the crop?
+    //  - "eye":   eye line welded to the guide. Correct for a passport, where
+    //             the officer measures eye height. Wrong for a portrait, where
+    //             welding the eye at 60% pushes the crop down to the knees.
+    //  - "crown": a fixed margin above the crown, so the head lands near the
+    //             top of the frame and everything below it is free for the
+    //             shoulders, torso and feet of a head-to-toe shot.
+    if ((f.anchor ?? "eye") === "crown") {
+      const crownMargin = Math.max(0.04, Math.min(0.22, f.crownMargin ?? 0.09));
+      const desiredCrownY = cropH * crownMargin;
+
+      if (f.fullBody) {
+        // Take the crown where the margin asks for it, then let the vertical
+        // nudge slide the whole shot up or down without changing the scale.
+        sy = crownY - desiredCrownY;
+      } else {
+        // Portraits keep a whisper of the eye line so the face doesn't drift
+        // inside the frame as the subject moves, but the crown still leads.
+        const eyeFromTop = 1 - f.eyeFromBottom;
+        const syFromEye = eyeY - cropH * eyeFromTop;
+        const syFromCrown = crownY - desiredCrownY;
+        sy = syFromEye * 0.35 + syFromCrown * 0.65;
+      }
+    } else {
+      const eyeFromTop = 1 - f.eyeFromBottom;
+      // try to put the eye line exactly on the guide
+      const desiredEyeY = cropH * eyeFromTop;
+      // and keep a sane crown margin (~8% of the frame)
+      const crownMargin = Math.max(0.05, Math.min(0.14, 1 - f.eyeFromBottom - f.headFraction * 0.55));
+      const desiredCrownY = cropH * crownMargin;
+
+      const syFromEye = eyeY - desiredEyeY;
+      const syFromCrown = crownY - desiredCrownY;
+      // weight the eye line more heavily: it is the measurement officers read
+      sy = syFromEye * 0.68 + syFromCrown * 0.32;
+    }
 
     const followX = Math.min(1, Math.max(0, f.auto)) * 0.6;
     cx = vw / 2 + (face.cx * vw - vw / 2) * followX;

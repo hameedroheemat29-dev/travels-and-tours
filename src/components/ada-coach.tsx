@@ -21,6 +21,8 @@ type Props = {
   active: boolean;
   /** called when the user asks her to repeat the current cue */
   onCueChange?: (cue: Cue | null) => void;
+  /** tells the studio whether to let her interrupt with corrections */
+  onEnabledChange?: (enabled: boolean) => void;
   className?: string;
   compact?: boolean;
 };
@@ -34,7 +36,15 @@ type Props = {
 /** Never let a missing cue list take the whole studio down with it. */
 const EMPTY_CUES: Cue[] = [];
 
-export default function AdaCoach({ cues = EMPTY_CUES, statusLine, active, onCueChange, className, compact }: Props) {
+export default function AdaCoach({
+  cues = EMPTY_CUES,
+  statusLine,
+  active,
+  onCueChange,
+  onEnabledChange,
+  className,
+  compact,
+}: Props) {
   const [pref, setPref] = useState<VoicePref>({ enabled: true, rate: 0.94, voiceURI: null });
   const [unlocked, setUnlocked] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -49,11 +59,16 @@ export default function AdaCoach({ cues = EMPTY_CUES, statusLine, active, onCueC
     const v = ada();
     v.init();
     setSupported(v.supported());
-    setPref(loadVoicePref());
+    const stored = loadVoicePref();
+    setPref(stored);
+    onEnabledChange?.(stored.enabled);
     const load = () => setVoices(v.listVoices());
     load();
     const t = setTimeout(load, 600);
     return () => clearTimeout(t);
+    // onEnabledChange is a notification only; re-running on every identity
+    // change would re-init the speech engine mid-sentence.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -119,6 +134,7 @@ export default function AdaCoach({ cues = EMPTY_CUES, statusLine, active, onCueC
     setPref(next);
     saveVoicePref(next);
     ada().setEnabled(on);
+    onEnabledChange?.(on);
     if (!on) stop();
   };
 
