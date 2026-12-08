@@ -11,6 +11,14 @@ export type FrameGeometry = {
   mirrored: boolean;
 };
 
+/**
+ * FaceDetection returns a box from mid-forehead to chin. These two ratios turn
+ * that box into a head: the physical crown sits this far above the box top,
+ * and the eyes sit this far below it. Every consumer must use these.
+ */
+export const HEAD_CROWN_RATIO = 0.35;
+export const HEAD_EYES_RATIO = 0.42;
+
 export type Framing = {
   /** head height as a fraction of the printed frame (drives crop size only) */
   headFraction: number;
@@ -37,6 +45,11 @@ export type Framing = {
    * of the frame chasing an eye line, so a head-to-toe shot keeps the feet in.
    */
   fullBody?: boolean;
+  /**
+   * Head-heights of chest that must remain below the chin (0 = head only).
+   * Set from the passport specification; a photoshoot leaves it unset.
+   */
+  chestBelowChin?: number;
 };
 
 export const defaultFraming: Framing = {
@@ -101,9 +114,14 @@ export function computeGeometry(
 
   // Place the crop so the requested head fraction AND eye line are honoured.
   // FaceDetection's box spans forehead→chin, so the physical crown sits about
-  // 0.35 box-heights above the box top and the eyes about 0.40 below it.
-  const CROWN = 0.35;
-  const EYES = 0.4;
+  // 0.35 box-heights above the box top and the eyes about 0.42 below it.
+  //
+  // These are exported because three places have to agree on them or the
+  // frame comes out short: this solver, `vision.ts` (which reports the eye
+  // line the checklist measures), and `studio.ts` (which derives how much
+  // chest fits). A 2% disagreement here was worth 0.1 head-heights of chest.
+  const CROWN = HEAD_CROWN_RATIO;
+  const EYES = HEAD_EYES_RATIO;
 
   let cropH: number;
   let eyeY: number | null = null;
@@ -128,12 +146,31 @@ export function computeGeometry(
     // Floor is low on purpose: head-to-toe framing puts the head at roughly a
     // tenth of the frame, and clamping at 0.2 made a full-body shot impossible.
     const headPx = faceH * (1 + CROWN);
-    const wantH = headPx / Math.max(0.06, Math.min(0.85, f.headFraction));
-    // Don't crop so hard the export turns to mush — but express that as a
-    // fraction of the source, not a fixed pixel count. The old 460px floor was
-    // larger than the crop a passport head actually wants (wantH can be ~135px
-    // from a 720p webcam), so it silently overrode the requested head height
-    // and every frame came back as a half-body shot.
+    // The passport contract is head AND shoulders. Once the authority's head
+    // band is known, the tallest crop that still lets the frame reach the
+    // chest is `headPx * (1 + chestBelowChin)`; asking for a smaller head than
+    // that band allows just crops the chest off for no reason. So the request
+    // is floored by the chest, and the band then clamps it back — the two
+    // constraints are applied in that order deliberately, because the band is
+    // the one an officer measures.
+    const chestH = headPx * (1 + Math.max(0, f.chestBelowChin ?? 0));
+    const wantH = Math.max(chestH, headPx / Math.max(0.06, Math.min(0.85, f.headFraction)));
+    /*
+     * Don't crop so hard the export turns to mush — but express that as a
+     * fraction of the source, not a fixed pixel count. The old 460px floor was
+     * larger than the crop a passport head actually wants (wantH can be ~135px
+     * from a 720p webcam), so it silently overrode the requested head height
+     * and every frame came back as a half-body shot.
+     *
+     * 0.2 is only a guard against a degenerate crop. It used to be 0.75, and
+     * that was wrong in a way the tests caught: a 720p webcam forces a wide
+     * 567px crop, which has nowhere near the vertical room for a 59% head AND
+     * the chest below it. The solver quietly gave up on the specification and
+     * framed the head at 41% instead — the exact "head and shoulders is
+     * actually a face crop" complaint this work exists to fix. A softer
+     * export that honours the contract beats a sharp one that ignores it, and
+     * the frame is rendered at 600 dpi on the way out anyway.
+     */
     const minH = Math.min(maxH, vh * 0.2);
     // Only the zoom may trim further; the head-size solver is never overridden.
     cropH = Math.min(maxH, Math.max(minH, wantH / Math.max(0.7, f.zoom)));
@@ -192,8 +229,20 @@ export function computeGeometry(
 
       const syFromEye = eyeY - desiredEyeY;
       const syFromCrown = crownY - desiredCrownY;
-      // weight the eye line more heavily: it is the measurement officers read
-      sy = syFromEye * 0.68 + syFromCrown * 0.32;
+      /*
+       * With a chest target, the eye line decides on its own.
+       *
+       * The blend exists so the head does not drift inside the frame as the
+       * subject moves, and on a photoshoot that is exactly right. On a
+       * passport it is actively harmful: the amount of chest in the frame is
+       * `e/h - 0.42/1.35`, which is a formula in the eye line and nothing
+       * else. Blending even a third of the crown term into the anchor pulls
+       * the crop up, lifts the chin with it, and quietly returns 0.59 of
+       * head-heights of chest where the specification allows 0.70. The
+       * measurements the officer reads therefore win outright whenever the
+       * contract names a chest.
+       */
+      sy = f.chestBelowChin != null ? syFromEye : syFromEye * 0.68 + syFromCrown * 0.32;
     }
 
     const followX = Math.min(1, Math.max(0, f.auto)) * 0.6;

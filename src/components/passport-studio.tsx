@@ -9,7 +9,7 @@ import { evaluateChecklist } from "@/lib/checklist";
 import { PostureVoice } from "@/lib/posture-voice";
 import { defaultFraming, renderFrame, type Framing } from "@/lib/composite";
 import { analyseFrame, FaceTracker, type FaceSnapshot, type LumaStats } from "@/lib/vision";
-import { passportSpecs } from "@/lib/studio";
+import { passportSpecs, framingFor } from "@/lib/studio";
 import { useCamera } from "@/lib/use-camera";
 import { ada } from "@/lib/voice";
 import { saveCapture } from "@/lib/print";
@@ -29,7 +29,21 @@ const PREVIEW_WIDTH = 1080;
 export default function PassportStudio() {
   const camera = useCamera();
   const [specId, setSpecId] = useState("ng");
-  const [framing, setFraming] = useState<Framing>({ ...defaultFraming, headFraction: 0.59 });
+  /*
+   * Frame at the bottom of the authority's head band, not the middle.
+   *
+   * The band is 50–69% for Nigeria, and both ends pass — but the size of the
+   * head decides how much body fits underneath it, and that is the whole
+   * difference between a passport portrait and a face crop. At 69% there is
+   * room for the chin and the collarbone; at 50% the frame reaches the
+   * armpit, which is the head-and-shoulders composition people actually mean.
+   * So the studio takes the most generous frame that still passes, and the
+   * chest follows from it arithmetically instead of being guessed at.
+   */
+  const [framing, setFraming] = useState<Framing>({
+    ...defaultFraming,
+    ...framingFor(passportSpecs[0]),
+  });
   const [face, setFace] = useState<FaceSnapshot | null>(null);
   const [luma, setLuma] = useState<LumaStats | null>(null);
   const [flashKey, setFlashKey] = useState(0);
@@ -500,11 +514,41 @@ export default function PassportStudio() {
 
   /** Guide fractions measured from the top of the frame. */
   const guide: StageGuide = useMemo(() => {
-    const eye = 1 - spec.eyeFromBottom;
-    const headSpan = (spec.headMin + spec.headMax) / 2;
-    const top = Math.max(0.02, eye - headSpan * 0.42);
-    const chin = Math.min(0.98, top + headSpan);
-    return { headTop: top, chin, eye, radius: headSpan * 0.19 };
+    /*
+     * Draw the band the studio actually frames to, not the authority's outer
+     * limits. The overlay used to place the head box from `headMin..headMax`,
+     * which is a range the solver never targets — the grid and the crop were
+     * describing different photographs, and the visible result was a face
+     * that sat outside its own guide while the checklist said it was fine.
+     *
+     * `framingFor` is the same function the crop solver uses, so the gold box
+     * now traces exactly where the head will land in the exported file.
+     */
+    const f = framingFor(spec);
+    const eye = 1 - f.eyeFromBottom;
+    const headSpan = f.headFraction;
+    // The eye sits 0.4296 head-heights above the chin.
+    let chin = eye + (0.58 / 1.35) * headSpan;
+    let top = chin - headSpan;
+
+    /*
+     * A wide band can put the crown above the top of the frame — the UK frames
+     * a 71% head, whose box would start 0.5% above it. Slide the whole guide
+     * down by the overflow rather than clamping the top alone, which would
+     * have quietly shrunk the box and stopped it matching the crop.
+     */
+    const overflow = 0.005 - top;
+    if (overflow > 0) {
+      top += overflow;
+      chin += overflow;
+    }
+
+    return {
+      headTop: top,
+      chin: Math.min(0.995, chin),
+      eye: Math.min(0.995, eye + Math.max(0, overflow)),
+      radius: headSpan * 0.19,
+    };
   }, [spec]);
 
   return (
@@ -572,6 +616,13 @@ export default function PassportStudio() {
                 type="button"
                 onClick={() => {
                   setSpecId(s.id);
+                  // The eye line and the chest target belong to the authority,
+                  // not to whoever was selected before. Carrying the old ones
+                  // over framed a US 51×51mm square with the UK's eye height.
+                  setFraming((f) => ({
+                    ...f,
+                    ...framingFor(s),
+                  }));
                   setCaptured(null);
                   frameRef.current = null;
                 }}
@@ -781,7 +832,12 @@ export default function PassportStudio() {
                   </label>
                   <button
                     type="button"
-                    onClick={() => setFraming({ ...defaultFraming, headFraction: 0.59, eyeFromBottom: spec.eyeFromBottom })}
+                    onClick={() =>
+                      setFraming({
+                        ...defaultFraming,
+                        ...framingFor(spec),
+                      })
+                    }
                     className="text-[0.6875rem] font-medium text-brass-deep underline decoration-brass/40 underline-offset-4 hover:decoration-brass"
                   >
                     Reset
@@ -809,7 +865,11 @@ export default function PassportStudio() {
                 </label>
               </div>
               <p className="mt-3 text-[0.6875rem] leading-relaxed text-ink-mute">
-                The target band for {spec.country} is {Math.round(spec.headMin * 100)}–{Math.round(spec.headMax * 100)}% head height with the eyes at {Math.round(spec.eyeFromBottom * 100)}% from the bottom. Auto-frame reads your face and solves that for you.
+                {spec.country} accepts a head between {Math.round(spec.headMin * 100)}–{Math.round(spec.headMax * 100)}% of
+                the frame, eyes at {Math.round(spec.eyeFromBottom * 100)}% from the bottom. This studio frames the middle of
+                that band ({Math.round(framingFor(spec).headFraction * 100)}%), because the head size is what decides how much
+                of your chest fits underneath — a bigger head means a tighter crop, and the frame stops at the collarbone.
+                Auto-frame reads your face and solves it; the sliders are there if you want to override it.
               </p>
             </div>
 
