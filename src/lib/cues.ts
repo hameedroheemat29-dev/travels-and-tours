@@ -87,6 +87,38 @@ export const shootCues = (occasionName: string): Cue[] => [
   },
 ];
 
+/**
+ * Passport script when the visitor brought a photograph instead of sitting
+ * for one.
+ *
+ * These are different jobs and used to share a script: standing "about an arm's
+ * length from the camera" is meaningless advice about a file on a phone. Ada
+ * now says which mode she is in out loud, so nobody wonders whether the studio
+ * noticed the import.
+ */
+export const passportImportCues: Cue[] = [
+  {
+    id: "import-hello",
+    line: "You've imported a photograph, so we're working with that instead of the camera. Let me read the frame.",
+    note: "Your file is analysed on this device. Nothing is uploaded.",
+  },
+  {
+    id: "import-crop",
+    line: "Your head needs to sit on the gold grid. Use the zoom and the vertical nudge until it does.",
+    note: "The checklist updates the moment the head height and eye line come into range.",
+  },
+  {
+    id: "import-background",
+    line: "Now pick the background your passport needs. Pure white for Nigeria, and I'll cut you out of whatever is behind you.",
+    note: "The cut-out keeps your hair and shoulders natural. Check the edges at 100% before you export.",
+  },
+  {
+    id: "import-expression",
+    line: "One thing I can't fix in a photograph: expression, glasses and shadows. Check those before you export.",
+    note: "If your eyes are closed or you're smiling, a new photograph is quicker than an edit.",
+  },
+];
+
 export const importCues: Cue[] = [
   {
     id: "import",

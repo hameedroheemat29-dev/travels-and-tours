@@ -324,8 +324,27 @@ export class Masker {
       if (ctx) {
         ctx.save();
         ctx.clearRect(0, 0, c.width, c.height);
-        ctx.filter = "blur(3px)";
+        /*
+         * MediaPipe returns an OPAQUE mask: black field, white person. Its
+         * alpha is 255 across the whole frame, so using it as a destination-in
+         * matte cuts precisely nothing — the real room rides along into the
+         * photograph.
+         *
+         * Re-express it as luminance-as-alpha. Only the alpha channel matters
+         * downstream (destination-in reads nothing else), so we rewrite it from
+         * the mask's brightness: opaque on the person, transparent in the room,
+         * and partial on the soft edge — which is exactly what makes hair and
+         * shoulders cut out naturally instead of like a paper doll.
+         */
         ctx.drawImage(res.segmentationMask, 0, 0, c.width, c.height);
+        const frame = ctx.getImageData(0, 0, c.width, c.height);
+        const px = frame.data;
+        for (let i = 0; i < px.length; i += 4) {
+          // luminance of the mask sample becomes the matte's opacity
+          px[i + 3] = Math.round(0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
+          px[i] = px[i + 1] = px[i + 2] = 255;
+        }
+        ctx.putImageData(frame, 0, 0);
         ctx.restore();
       }
       this.busy = false;
@@ -690,8 +709,15 @@ export function chromaKeyMask(
       const radial = Math.sqrt(nx * nx * 0.8 + ny * ny * 0.9);
       const centreBias = Math.max(0, 1 - radial) * 40;
       const a = dist + centreBias > 52 ? 255 : 0;
-      md[i] = md[i + 1] = md[i + 2] = a;
-      md[i + 3] = 255;
+      /*
+       * The colour is irrelevant downstream — only alpha is read — and setting
+       * it to 255 everywhere is what made this cut-out a no-op: the studio
+       * composited the untouched room over the backdrop and called it a
+       * backdrop. Alpha carries the decision instead: opaque subject,
+       * transparent room.
+       */
+      md[i] = md[i + 1] = md[i + 2] = 255;
+      md[i + 3] = a;
     }
   }
   mctx.putImageData(mimg, 0, 0);
