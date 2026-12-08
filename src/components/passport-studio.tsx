@@ -7,9 +7,9 @@ import { useToast } from "@/lib/use-toast";
 import { cn } from "@/lib/classes";
 import { evaluateChecklist } from "@/lib/checklist";
 import { PostureVoice } from "@/lib/posture-voice";
-import { defaultFraming, renderFrame, type Framing } from "@/lib/composite";
+import { computeGeometry, defaultFraming, renderFrame, type Framing } from "@/lib/composite";
 import { analyseFrame, FaceTracker, type FaceSnapshot, type LumaStats } from "@/lib/vision";
-import { passportSpecs, framingFor } from "@/lib/studio";
+import { portraitFormat, framingFor } from "@/lib/studio";
 import { useCamera } from "@/lib/use-camera";
 import { ada } from "@/lib/voice";
 import { saveCapture } from "@/lib/print";
@@ -28,7 +28,15 @@ const PREVIEW_WIDTH = 1080;
 
 export default function PassportStudio() {
   const camera = useCamera();
-  const [specId, setSpecId] = useState("ng");
+  /*
+   * One composition, not a picker.
+   *
+   * This used to be a country id with seven flags above the camera. Choosing a
+   * country changed the head-size band underneath, which changed how much body
+   * fit in shot — so two visitors using the same booth were being framed for
+   * different photographs. Head-to-shoulders is now the format.
+   */
+  const format = portraitFormat;
   /*
    * Frame at the bottom of the authority's head band, not the middle.
    *
@@ -42,7 +50,7 @@ export default function PassportStudio() {
    */
   const [framing, setFraming] = useState<Framing>({
     ...defaultFraming,
-    ...framingFor(passportSpecs[0]),
+    ...framingFor(),
   });
   const [face, setFace] = useState<FaceSnapshot | null>(null);
   const [luma, setLuma] = useState<LumaStats | null>(null);
@@ -93,7 +101,7 @@ export default function PassportStudio() {
    */
   const [postureGood, setPostureGood] = useState(false);
 
-  const spec = useMemo(() => passportSpecs.find((s) => s.id === specId) ?? passportSpecs[0], [specId]);
+  const spec = format;
   const aspect = spec.widthMM / spec.heightMM;
   const hasFeed = camera.status === "live" || !!uploaded;
 
@@ -188,6 +196,24 @@ export default function PassportStudio() {
   }, [draw, hasFeed]);
 
   /* ---------------- checks ---------------- */
+  /**
+   * Can this camera position supply a head-to-shoulders frame?
+   *
+   * A 16:9 webcam has 560px of vertical room in a 35:45 crop. If the visitor's
+   * head alone needs more than that, no amount of crop maths gives them
+   * shoulders — they have to step back. Computing it here means the checklist
+   * can say so instead of the frame silently coming out tighter than the guide
+   * is drawing.
+   */
+  const tooClose = useMemo(() => {
+    const src = uploaded ?? camera.videoRef.current;
+    if (!face?.face || !src) return false;
+    const vw = src instanceof HTMLVideoElement ? src.videoWidth || 1280 : src.width;
+    const vh = src instanceof HTMLVideoElement ? src.videoHeight || 720 : src.height;
+    if (!vw || !vh) return false;
+    return computeGeometry(vw, vh, aspect, face.face, framing).tooClose === true;
+  }, [face, framing, aspect, uploaded, camera.videoRef, luma]);
+
   const checklist = useMemo(
     () =>
       evaluateChecklist(spec, face, luma, {
@@ -196,8 +222,9 @@ export default function PassportStudio() {
         // against a paper the visitor had chosen, which was noise.
         backdropIsCompliant: null,
         detectorReady: engine.fd === "ready",
+        tooClose,
       }),
-    [spec, face, luma, engine.fd],
+    [spec, face, luma, engine.fd, tooClose],
   );
 
   /*
@@ -293,11 +320,11 @@ export default function PassportStudio() {
       void saveCapture({
         id: `p-${Date.now()}`,
         mode: "passport",
-        label: `${spec.country} ${spec.document}`,
+        label: `${spec.name} ${spec.name}`,
         dataUrl: thumb.toDataURL("image/jpeg", 0.8),
         createdAt: Date.now(),
         meta: {
-          country: spec.country,
+          country: spec.name,
           size: `${spec.widthMM}×${spec.heightMM} mm`,
           score: checklist.score,
         },
@@ -482,12 +509,12 @@ export default function PassportStudio() {
           : variant === "native"
             ? { w: spec.pxW, h: spec.pxH, dpi: spec.dpi }
             : { w: Math.round((spec.widthMM / 25.4) * 600), h: Math.round((spec.heightMM / 25.4) * 600), dpi: 600 };
-      downloadSingle(hi, `lumen-${spec.id}-${spec.document.toLowerCase().replace(/\s/g, "-")}-${variant}.jpg`, {
+      downloadSingle(hi, `lumen-${spec.id}-${spec.name.toLowerCase().replace(/\s/g, "-")}-${variant}.jpg`, {
         widthPx: dims.w,
         heightPx: dims.h,
         dpi: dims.dpi,
         artist: "Lumen Portrait Studio, Lagos",
-        description: `${spec.country} ${spec.document} photograph — ${spec.widthMM}×${spec.heightMM} mm`,
+        description: `${spec.name} ${spec.name} photograph — ${spec.widthMM}×${spec.heightMM} mm`,
       });
       setToast(`Exported ${dims.w} × ${dims.h} px at ${dims.dpi} dpi.`);
     },
@@ -501,7 +528,7 @@ export default function PassportStudio() {
         setToast("Take a photograph first — the print sheet uses your captured frame.");
         return;
       }
-      downloadPrintSheet(hi, { w: spec.widthMM, h: spec.heightMM }, copies, `${spec.country} ${spec.document} · ${spec.widthMM}×${spec.heightMM} mm`);
+      downloadPrintSheet(hi, { w: spec.widthMM, h: spec.heightMM }, copies, `${spec.name} ${spec.name} · ${spec.widthMM}×${spec.heightMM} mm`);
       setToast(`Print sheet ready — ${copies} copies at true size on 4×6 in.`);
     },
     [spec],
@@ -532,10 +559,11 @@ export default function PassportStudio() {
     let top = chin - headSpan;
 
     /*
-     * A wide band can put the crown above the top of the frame — the UK frames
-     * a 71% head, whose box would start 0.5% above it. Slide the whole guide
-     * down by the overflow rather than clamping the top alone, which would
-     * have quietly shrunk the box and stopped it matching the crop.
+     * The crown can still want to sit above the top edge — the sensor only has
+     * so much room, and a visitor standing close cannot be framed with 23% of
+     * clear space above them. Slide the whole guide down by the overflow
+     * rather than clamping the top alone, which would quietly shrink the box
+     * and stop it matching the crop.
      */
     const overflow = 0.005 - top;
     if (overflow > 0) {
@@ -553,34 +581,19 @@ export default function PassportStudio() {
 
   return (
     <div className="bg-bone">
-      {/* status bar */}
-      <div className="border-b border-line bg-paper/70 pt-[72px]">
-        <div className="container-x flex flex-wrap items-center justify-between gap-3 py-3">
-          <div className="flex items-center gap-2 text-[0.6875rem] font-medium uppercase tracking-[0.16em] text-ink-mute">
-            <Link href="/" className="transition-colors hover:text-ink">Studio</Link>
-            <span aria-hidden="true">/</span>
-            <span className="text-ink">Passport space</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <EngineChip label="Face engine" state={engine.fd} onRetry={() => bootEngines()} />
-            <span className="hidden text-[0.5625rem] font-medium uppercase tracking-[0.14em] text-ink-mute sm:inline">
-              on-device · nothing uploaded
-            </span>
-          </div>
-        </div>
-      </div>
-
       <div className="mx-auto w-full max-w-[92rem] px-5 py-6 md:px-8 lg:py-8 xl:px-10">
         {/* header + spec picker */}
         <div className="mb-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h1 className="display-lg text-[1.9rem] sm:text-[2.4rem]">Passport space</h1>
-              <p className="mt-1 max-w-[38rem] text-[0.875rem] leading-relaxed text-ink-mute">
-                Ada will talk you into position. Pick the document you need — the grid, the background rule and the eye line load from that authority's specification.
+              <p className="mt-1 text-[0.875rem] leading-relaxed text-ink-mute">
+                Frame your head, neck and shoulders. Ada guides; the shutter fires itself.
               </p>
             </div>
-            <button
+            <div className="flex items-center gap-2">
+              <EngineChip label="Face engine" state={engine.fd} onRetry={() => bootEngines()} />
+              <button
               type="button"
               onClick={() => fileRef.current?.click()}
               className="focus-ring inline-flex items-center gap-2 rounded-full border border-line bg-paper px-3.5 py-2 text-[0.75rem] font-semibold text-ink transition-colors hover:border-brass hover:text-brass-deep"
@@ -589,7 +602,8 @@ export default function PassportStudio() {
                 <path d="M8 11V3m0 0L4.6 6.4M8 3l3.4 3.4M3 12.4v.6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               Import a photo
-            </button>
+              </button>
+            </div>
             <input
               ref={snapRef}
               type="file"
@@ -609,51 +623,20 @@ export default function PassportStudio() {
             }} />
           </div>
 
-          <div className="mt-4 -mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
-            {passportSpecs.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  setSpecId(s.id);
-                  // The eye line and the chest target belong to the authority,
-                  // not to whoever was selected before. Carrying the old ones
-                  // over framed a US 51×51mm square with the UK's eye height.
-                  setFraming((f) => ({
-                    ...f,
-                    ...framingFor(s),
-                  }));
-                  setCaptured(null);
-                  frameRef.current = null;
-                }}
-                aria-pressed={specId === s.id}
-                className={cn(
-                  "focus-ring flex shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all",
-                  specId === s.id
-                    ? "border-ink bg-ink text-bone shadow-soft"
-                    : "border-line bg-paper text-ink hover:border-brass/60",
-                )}
-              >
-                <span className="text-[1.05rem] leading-none" aria-hidden="true">{s.flag}</span>
-                <span>
-                  <span className="block text-[0.75rem] font-semibold leading-tight">{s.country}</span>
-                  <span className={cn("block text-[0.625rem] leading-tight", specId === s.id ? "text-bone/70" : "text-ink-mute")}>
-                    {s.document} · {s.widthMM}×{s.heightMM} mm
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
+        {/*
+          The frame gets the room. The sidebar was 380px of a 92rem page
+          competing with the only thing the visitor came to look at.
+        */}
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           {/* stage column */}
           <div className="space-y-4">
             <StudioStage
               frameRef={previewRef}
               videoRef={camera.videoRef}
               aspect={aspect}
-              label={`${spec.country} · ${spec.document}`}
+              label={`${spec.name} · ${spec.name}`}
               sublabel={`${spec.widthMM} × ${spec.heightMM} mm`}
               overlay="passport"
               guide={guide}
@@ -821,30 +804,27 @@ export default function PassportStudio() {
               </div>
             </div>
 
-            {/* framing */}
-            <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[0.8125rem] font-semibold">Framing</h3>
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-1.5 text-[0.6875rem] text-ink-mute">
-                    <input type="checkbox" checked={framing.auto > 0.5} onChange={(e) => setFraming((f) => ({ ...f, auto: e.target.checked ? 1 : 0 }))} className="accent-brass" />
-                    Auto-frame my head
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFraming({
-                        ...defaultFraming,
-                        ...framingFor(spec),
-                      })
-                    }
-                    className="text-[0.6875rem] font-medium text-brass-deep underline decoration-brass/40 underline-offset-4 hover:decoration-brass"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
-              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            {/*
+              One line of framing, not a control panel.
+
+              This used to be a card with three sliders, a checkbox, a Reset
+              link and a paragraph of explanation — a small hobbyist app sitting
+              directly under a camera that is supposed to feel like a booth.
+              The numbers were all derived from the authority already, so there
+              was nothing for the visitor to decide. Auto-frame is on by
+              default and solves it; anyone who wants to override still can.
+            */}
+            <details className="group rounded-xl border border-line bg-paper/70 px-3 py-2">
+              <summary className="focus-ring flex cursor-pointer list-none items-center gap-2 text-[0.75rem] font-medium text-ink-mute [&::-webkit-details-marker]:hidden">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="transition-transform group-open:rotate-90">
+                  <path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Framing
+                <span className="ml-auto tabular-nums text-ink-mute/70">
+                  head {Math.round(framing.headFraction * 100)}% · zoom {framing.zoom.toFixed(2)}×
+                </span>
+              </summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block">
                   <span className="flex items-center justify-between text-[0.6875rem] font-medium text-ink-mute">
                     Zoom <span className="tabular-nums">{framing.zoom.toFixed(2)}×</span>
@@ -857,60 +837,33 @@ export default function PassportStudio() {
                   </span>
                   <input type="range" min={0.35} max={0.85} step={0.005} value={framing.headFraction} onChange={(e) => setFraming((f) => ({ ...f, headFraction: Number(e.target.value) }))} className="lm-range mt-2 w-full" />
                 </label>
-                <label className="block sm:col-span-2">
-                  <span className="flex items-center justify-between text-[0.6875rem] font-medium text-ink-mute">
-                    Vertical nudge <span className="tabular-nums">{framing.nudgeY > 0 ? "+" : ""}{(framing.nudgeY * 100).toFixed(0)}</span>
-                  </span>
-                  <input type="range" min={-1} max={1} step={0.02} value={framing.nudgeY} onChange={(e) => setFraming((f) => ({ ...f, nudgeY: Number(e.target.value) }))} className="lm-range mt-2 w-full" />
+                <label className="flex items-center gap-1.5 text-[0.6875rem] text-ink-mute">
+                  <input type="checkbox" checked={framing.auto > 0.5} onChange={(e) => setFraming((f) => ({ ...f, auto: e.target.checked ? 1 : 0 }))} className="accent-brass" />
+                  Auto-frame my head
                 </label>
+                <button
+                  type="button"
+                  onClick={() => setFraming({ ...defaultFraming, ...framingFor(spec) })}
+                  className="justify-self-start text-[0.6875rem] font-medium text-brass-deep underline decoration-brass/40 underline-offset-4 hover:decoration-brass"
+                >
+                  Reset to {spec.name}
+                </button>
               </div>
-              <p className="mt-3 text-[0.6875rem] leading-relaxed text-ink-mute">
-                {spec.country} accepts a head between {Math.round(spec.headMin * 100)}–{Math.round(spec.headMax * 100)}% of
-                the frame, eyes at {Math.round(spec.eyeFromBottom * 100)}% from the bottom. This studio frames
-                near the larger end ({Math.round(framingFor(spec).headFraction * 100)}%), because the head size is what
-                decides how much of your chest fits underneath — a bigger head means a tighter crop, and at the top of
-                the band the frame stops at the collarbone. Auto-frame reads your face and solves it; the sliders are
-                there if you want to override it.
-              </p>
-            </div>
-
-            {/*
-              The studio no longer paints a background, so this is guidance
-              rather than a picker. It names what the chosen authority wants
-              and tells the visitor how to get there with the room they have —
-              the camera shows the real room and says so.
-            */}
-            <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[0.8125rem] font-semibold">Background</h3>
-                <span className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-brass-deep">
-                  {spec.country} wants {spec.backgroundLabel.toLowerCase()}
-                </span>
-              </div>
-              <p className="mt-1 text-[0.75rem] leading-relaxed text-ink-mute">
-                This studio shows the camera exactly as it sees you — no painted paper, no cut-out. Stand
-                against a plain, evenly lit wall in a shirt darker than your skin and the frame will be
-                right without any editing.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {["Face a window", "No light behind you", "Plain wall close behind", "Shirt darker than your skin"].map((tip) => (
-                  <span
-                    key={tip}
-                    className="rounded-full border border-line bg-bone/60 px-2.5 py-1 text-[0.6875rem] font-medium text-ink-mute"
-                  >
-                    {tip}
-                  </span>
-                ))}
-              </div>
-            </div>
+            </details>
           </div>
 
           {/* right rail */}
           <div className="space-y-4">
+            {/*
+              compact: the cue's second line of explanation is good writing and
+              terrible coaching — it doubles the height of the sidebar while
+              someone is trying to read one instruction and hold a posture.
+            */}
             <AdaCoach
               cues={cues}
               statusLine={statusLine}
               active={hasFeed}
+              compact
               onEnabledChange={(on) => postureVoice.current?.setMuted(!on)}
             />
 
@@ -930,7 +883,7 @@ export default function PassportStudio() {
                 <>
                   <div className="mt-3 overflow-hidden rounded-xl border border-line bg-bone">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={captured.dataUrl} alt={`Captured ${spec.country} ${spec.document} photograph`} className="mx-auto block h-auto max-h-[340px] w-auto" />
+                    <img src={captured.dataUrl} alt={`Captured ${spec.name} ${spec.name} photograph`} className="mx-auto block h-auto max-h-[340px] w-auto" />
                   </div>
 
                   <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
@@ -946,29 +899,32 @@ export default function PassportStudio() {
                     ))}
                   </dl>
 
+                  {/*
+                    Two ways out, not five.
+
+                    Five export buttons — upload file, print quality, 600 dpi
+                    master, print sheet, and a paragraph about dpi metadata —
+                    is a desktop publishing tool. A passport photograph has one
+                    destination: the portal, which has its own pixel rules. The
+                    laboratory file stays one click away for anyone printing,
+                    and nothing else needs to be on screen.
+                  */}
                   <div className="mt-3 space-y-2">
-                    <button type="button" onClick={() => exportFrame("portal")} className="focus-ring flex w-full items-center justify-between rounded-xl bg-ink px-3.5 py-2.5 text-left text-[0.75rem] font-semibold text-bone transition-colors hover:bg-ink-soft">
-                      <span>Upload file <span className="font-normal text-bone/70">— 600 px wide</span></span>
+                    <button type="button" onClick={() => exportFrame("portal")} className="focus-ring flex w-full items-center justify-between rounded-xl bg-ink px-3.5 py-3 text-left text-[0.8125rem] font-semibold text-bone transition-colors hover:bg-ink-soft">
+                      <span>Download for the portal</span>
                       <ArrowDown />
                     </button>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button type="button" onClick={() => exportFrame("native")} className="focus-ring rounded-xl border border-line px-3 py-2.5 text-left text-[0.75rem] font-medium transition-colors hover:border-brass">
-                        Print quality
-                        <span className="block text-[0.625rem] font-normal text-ink-mute">{spec.pxW}×{spec.pxH} px</span>
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => exportFrame("print")} className="focus-ring flex-1 rounded-xl border border-line px-3 py-2 text-left text-[0.6875rem] font-medium text-ink-mute transition-colors hover:border-brass hover:text-ink">
+                        Laboratory file
+                        <span className="block text-[0.625rem] font-normal text-ink-mute/70">600 dpi</span>
                       </button>
-                      <button type="button" onClick={() => exportFrame("print")} className="focus-ring rounded-xl border border-line px-3 py-2.5 text-left text-[0.75rem] font-medium transition-colors hover:border-brass">
-                        600 dpi master
-                        <span className="block text-[0.625rem] font-normal text-ink-mute">laboratory print</span>
+                      <button type="button" onClick={() => exportSheet(sheetCapacity({ w: spec.widthMM, h: spec.heightMM }))} className="focus-ring flex-1 rounded-xl border border-line px-3 py-2 text-left text-[0.6875rem] font-medium text-ink-mute transition-colors hover:border-brass hover:text-ink">
+                        Print sheet
+                        <span className="block text-[0.625rem] font-normal text-ink-mute/70">{sheetCapacity({ w: spec.widthMM, h: spec.heightMM })} on 4×6</span>
                       </button>
                     </div>
-                    <button type="button" onClick={() => exportSheet(sheetCapacity({ w: spec.widthMM, h: spec.heightMM }))} className="focus-ring flex w-full items-center justify-between rounded-xl border border-line px-3.5 py-2.5 text-left text-[0.75rem] font-medium transition-colors hover:border-brass">
-                      <span>4×6 print sheet <span className="font-normal text-ink-mute">— {sheetCapacity({ w: spec.widthMM, h: spec.heightMM })} copies at true size</span></span>
-                      <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2 10.5h10M2 3.5h10M2 7h10" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>
-                    </button>
                   </div>
-                  <p className="mt-2 text-[0.625rem] leading-relaxed text-ink-mute">
-                    Files carry 300/600 dpi metadata and true millimetre dimensions. Nothing is uploaded.
-                  </p>
                 </>
               ) : (
                 <div className="mt-3 grid place-items-center rounded-xl border border-dashed border-line bg-bone/40 px-4 py-10 text-center">
@@ -987,50 +943,41 @@ export default function PassportStudio() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[0.8125rem] font-semibold">{spec.country} {spec.document} — specification</h3>
-                <span className="text-[1rem]" aria-hidden="true">{spec.flag}</span>
-              </div>
-              <dl className="mt-3 space-y-1.5 text-[0.75rem]">
+            {/*
+              What the file is, one click away.
+
+              This was a full panel of national regulations: a flag, six ruled
+              rows and four bullets about guarantor endorsements and hat
+              exemptions, permanently open beside someone holding a posture.
+              With one format there is no country to compare, so what remains
+              is the handful of facts worth knowing before the file is sent.
+            */}
+            <details className="group">
+              <summary className="focus-ring flex cursor-pointer list-none items-center gap-2 rounded-xl px-1 py-1.5 text-[0.6875rem] font-medium text-ink-mute transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="transition-transform group-open:rotate-90">
+                  <path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                {spec.name} — what it is
+                <span className="ml-auto text-[0.625rem] text-ink-mute/60">{spec.widthMM}×{spec.heightMM} mm</span>
+              </summary>
+              <dl className="mt-2 space-y-1 px-1 text-[0.6875rem]">
                 {[
+                  ["Composition", "Head, neck and shoulders"],
                   ["Print size", `${spec.widthMM} × ${spec.heightMM} mm`],
-                  ["Head height", `${Math.round(spec.headMin * 100)}–${Math.round(spec.headMax * 100)}% of frame`],
-                  ["Eye line", `~${Math.round(spec.eyeFromBottom * 100)}% from the bottom`],
                   ["Background", spec.backgroundLabel],
-                  ["Eyewear", spec.glasses],
-                  ["Expression", spec.expression],
+                  ["Expression", "Neutral, mouth closed"],
+                  ["Eyewear", "None"],
                 ].map(([k, v]) => (
-                  <div key={k} className="flex items-baseline justify-between gap-3 border-b border-line/60 pb-1.5 last:border-0">
+                  <div key={k} className="flex items-baseline justify-between gap-3 border-b border-line/50 pb-1 last:border-0">
                     <dt className="text-ink-mute">{k}</dt>
                     <dd className="text-right font-medium text-ink">{v}</dd>
                   </div>
                 ))}
               </dl>
-              <ul className="mt-3 space-y-1.5">
-                {spec.notes.map((n) => (
-                  <li key={n} className="flex gap-2 text-[0.6875rem] leading-relaxed text-ink-mute">
-                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-brass" aria-hidden="true" />
-                    {n}
-                  </li>
-                ))}
-              </ul>
-            </div>
+            </details>
           </div>
         </div>
 
-        <div className="mt-10 grid gap-4 rounded-2xl border border-line bg-paper/60 p-5 sm:grid-cols-3">
-          {[
-            { t: "Light first", d: "Find a window. Face it. Never shoot with a light source behind you — that's what leaves a shadow on the wall and a dark rim around your head." },
-            { t: "Distance matters", d: "Camera at eye level, arm's length away. Too close exaggerates the nose; too far flattens the face." },
-            { t: "Then wardrobe", d: "Whatever is behind you, wear something darker than your skin tone. A pale shirt and a pale wall leave your shoulders with no edge." },
-          ].map((c) => (
-            <div key={c.t}>
-              <p className="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-brass-deep">{c.t}</p>
-              <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-ink-mute">{c.d}</p>
-            </div>
-          ))}
-        </div>
       </div>
 
       {toast && (

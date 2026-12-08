@@ -5,11 +5,19 @@ import RevealObserver from "@/components/reveal-observer";
 import AdaDemo from "@/components/ada-demo";
 import Faq from "@/components/faq";
 import { Eyebrow, Reveal, Section } from "@/components/ui";
-import { occasions, sittingSteps, studio, testimonials, passportSpecs } from "@/lib/studio";
+import { occasions, sittingSteps, studio, testimonials, passportSpecs, framingFor } from "@/lib/studio";
 import { backdrops } from "@/lib/backdrops";
 import { backdropCss } from "@/lib/paint";
 
 export default function Home() {
+  /*
+   * Read the numbers from the framing itself. They were typed here by hand
+   * once already and went stale the moment the composition changed — the page
+   * promised 56% while the studio framed 33%.
+   */
+  const f = framingFor();
+  const headPct = Math.round(f.headFraction * 100);
+  const eyePct = Math.round(f.eyeFromBottom * 100);
   return (
     <>
       <RevealObserver />
@@ -92,27 +100,6 @@ export default function Home() {
           </div>
         </div>
       </section>
-
-      {/* ————————————————————— MARQUEE / SPEC STRIP ————————————————————— */}
-      <div className="border-y border-line bg-bone-deep/60">
-        <div className="container-x flex flex-wrap items-center justify-between gap-x-8 gap-y-3 py-4">
-          <p className="text-[0.625rem] font-semibold uppercase tracking-[0.2em] text-ink-mute">
-            Formats loaded
-          </p>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            {passportSpecs.map((s) => (
-              <span key={s.id} className="inline-flex items-baseline gap-1.5 text-[0.75rem] text-ink">
-                <span aria-hidden="true">{s.flag}</span>
-                <span className="font-medium">{s.country}</span>
-                <span className="text-[0.625rem] tabular-nums text-ink-mute">{s.widthMM}×{s.heightMM}</span>
-              </span>
-            ))}
-          </div>
-          <Link href="/passport" className="text-[0.6875rem] font-semibold text-brass-deep underline decoration-brass/40 underline-offset-4 hover:decoration-brass">
-            All specifications
-          </Link>
-        </div>
-      </div>
 
       {/* ————————————————————— TWO SPACES ————————————————————— */}
       <Section className="pb-8 md:pb-10">
@@ -426,73 +413,34 @@ export default function Home() {
               The measurements an officer <span className="italic">actually</span> reads.
             </h2>
             <p className="mt-4 max-w-[27rem] text-[0.9375rem] leading-relaxed text-ink-mute">
-              Every format in the studio carries its head-height band, eye line, background rule and
-              eyewear policy. Ada and the shutter both work from that same sheet of numbers.
+              One frame, head to shoulders, printed at ICAO&rsquo;s 35&times;45 mm. Ada and the
+              shutter work from the same six measurements below — they are what the gold grid on
+              the viewfinder is drawn from.
             </p>
-            <div className="mt-6 rounded-2xl border border-line bg-paper p-4">
-              <p className="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-ink-mute">What gets checked, live</p>
-              <ul className="mt-3 space-y-2">
-                {[
-                  ["Head height on the grid", "50–69% for Nigeria"],
-                  ["Eye line on the guide", "≈60% from the bottom"],
-                  ["Head centred", "horizontal offset < 4.5%"],
-                  ["Even light on the face", "luminance spread < 0.12"],
-                  ["Background compliance", "neutrality > 0.90"],
-                  ["One face in frame", "no other people"],
-                ].map(([k, v], i) => (
-                  <li key={k} className="flex items-center justify-between gap-3 border-b border-line/60 pb-2 text-[0.75rem] last:border-0 last:pb-0">
-                    <span className="flex items-center gap-2 text-ink">
-                      <span className="grid h-4 w-4 place-items-center rounded-full bg-sage/12 text-sage">
-                        <svg width="8" height="8" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m2.5 6.2 2.2 2.2 4.8-4.8" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                      </span>
-                      {k}
-                    </span>
-                    <span className="text-right text-[0.6875rem] text-ink-mute">{v}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-line bg-paper">
-            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-              <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.14em] text-ink-mute">Format chart</p>
-              <p className="text-[0.625rem] text-ink-mute">ICAO 9303 &amp; published authority guidance</p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[34rem] text-left text-[0.75rem]">
-                <thead>
-                  <tr className="border-b border-line text-[0.5625rem] uppercase tracking-[0.14em] text-ink-mute">
-                    <th className="px-4 py-2.5 font-semibold">Authority</th>
-                    <th className="px-3 py-2.5 font-semibold">Print</th>
-                    <th className="px-3 py-2.5 font-semibold">Head</th>
-                    <th className="px-3 py-2.5 font-semibold">Background</th>
-                    <th className="px-3 py-2.5 font-semibold">Glasses</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Upload</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {passportSpecs.map((s) => (
-                    <tr key={s.id} className="border-b border-line/60 last:border-0">
-                      <td className="whitespace-nowrap px-4 py-2.5">
-                        <span className="mr-1.5" aria-hidden="true">{s.flag}</span>
-                        <span className="font-medium">{s.country}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ink-mute">{s.widthMM}×{s.heightMM}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ink-mute">{Math.round(s.headMin * 100)}–{Math.round(s.headMax * 100)}%</td>
-                      <td className="px-3 py-2.5 text-ink-mute">{s.backgroundLabel}</td>
-                      <td className="px-3 py-2.5 text-ink-mute">{s.glasses === "not allowed" ? "No" : "Yes"}</td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink-mute">{s.pxW}×{s.pxH}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="border-t border-line px-4 py-3">
-              <Link href="/passport" className="text-[0.75rem] font-semibold text-brass-deep underline decoration-brass/40 underline-offset-4 hover:decoration-brass">
-                Load any format into the passport space →
-              </Link>
-            </div>
+          <div className="mt-1 rounded-2xl border border-line bg-paper p-4">
+            <p className="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-ink-mute">What gets checked, live</p>
+            <ul className="mt-3 space-y-2">
+              {[
+                ["Head height on the grid", `${headPct}% of the frame`],
+                ["Eye line on the guide", `≈${eyePct}% from the bottom`],
+                ["Head centred", "horizontal offset < 4.5%"],
+                ["Even light on the face", "luminance spread < 0.12"],
+                ["Background plainly lit", "neutral wall behind you"],
+                ["One face in frame", "no other people"],
+              ].map(([k, v]) => (
+                <li key={k} className="flex items-center justify-between gap-3 border-b border-line/60 pb-2 text-[0.75rem] last:border-0 last:pb-0">
+                  <span className="flex items-center gap-2 text-ink">
+                    <span className="grid h-4 w-4 place-items-center rounded-full bg-sage/12 text-sage">
+                      <svg width="8" height="8" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m2.5 6.2 2.2 2.2 4.8-4.8" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    </span>
+                    {k}
+                  </span>
+                  <span className="text-right text-[0.6875rem] text-ink-mute">{v}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       </Section>

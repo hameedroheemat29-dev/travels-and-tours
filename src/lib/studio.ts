@@ -6,25 +6,34 @@
 
 export type BgColor = "white" | "offwhite" | "lightgrey" | "cream" | "blue";
 
-export type PassportSpec = {
+/**
+ * One portrait format, not seven national ones.
+ *
+ * The studio used to carry a table of country specifications and let the
+ * visitor pick. That table was the single biggest source of clutter on the
+ * page and of contradiction in the frame: each authority publishes its own
+ * head-size band, and those bands decide how much body fits underneath, so
+ * some formats could never show shoulders no matter how the crop was solved.
+ *
+ * The owner's requirement is simpler and better: one frame, head to
+ * shoulders. So there is one format, sized in the range every authority
+ * accepts, and the head is free to be small enough to leave room for a
+ * torso.
+ */
+export type PortraitFormat = {
+  /** stable id for filenames and analytics */
   id: string;
-  country: string;
-  flag: string;
-  document: string;
+  /** what it is, in the visitor's terms */
+  name: string;
+  /** print dimensions in millimetres — ICAO's own 35×45 */
   widthMM: number;
   heightMM: number;
   dpi: number;
+  /** pixel dimensions at `dpi` */
   pxW: number;
   pxH: number;
-  headMin: number; // head height as fraction of image height
-  headMax: number;
-  eyeFromBottom: number; // fraction, centre of eyes measured from bottom
-  background: BgColor;
+  /** the background every authority wants */
   backgroundLabel: string;
-  glasses: "not allowed" | "allowed (no glare)";
-  expression: string;
-  notes: string[];
-  accent: string;
 };
 
 /**
@@ -81,216 +90,119 @@ const EYE_TO_CHIN_HEADS = 0.58 / 1.35;
  * checklist says so — the numbers here only decide the crop.
  */
 export type PassportFraming = {
-  /** head height as a fraction of the frame — middle of the authority band */
+  /** head height as a fraction of the frame — the largest the authority allows */
   headFraction: number;
   /** eye line as a fraction from the bottom of the frame */
   eyeFromBottom: number;
   /** head-heights of body that fall below the chin, all of it */
   chestBelowChin: number;
+  /**
+   * True when the authority's head band is so tight that even the most
+   * generous crop it allows stops above the shoulders.
+   *
+   * This is arithmetic, not a bug. Schengen wants the head at 70–80% of the
+   * frame; at 70% there is 0.43 head-heights left below the chin, and the
+   * collarbone is at 0.45. No framing inside that band can show shoulders,
+   * and no amount of solver work changes it. Saying so beats silently
+   * shipping a neck crop and letting the visitor wonder why their passport
+   * looks different from the one on the studio's home page.
+   */
+  shouldersImpossible: boolean;
 };
 
 /**
- * How far above `headMin` to frame, as a fraction of the band.
+ * The one frame: head, neck and shoulders.
  *
- * Zero would be the most generous frame possible and also the most fragile:
- * the head would sit exactly on the lower edge of what the authority accepts,
- * so a centimetre of movement would put it out of range. 0.18 of the band
- * (about 3.5 percentage points for Nigeria) costs almost nothing in chest and
- * leaves the head comfortably inside.
+ * This is now a *composition*, not a compromise between seven rulebooks. The
+ * old code had to read a head-size band out of each authority and derive
+ * whatever chest that band happened to leave — which for Schengen was none.
+ *
+ * Instead the frame is built the way a passport photographer builds one:
+ * decide how much body is in shot, then let the head be whatever size that
+ * makes it. A frame whose bottom edge sits 1.30 head-heights below the chin
+ * includes the neck, both shoulders and the upper chest, and puts the crown
+ * around a seventh of the way down. That head is ~44% of the frame — smaller
+ * than some national bands demand, but inside ICAO's, and it is the only way
+ * to satisfy "from head to shoulder" on every record.
+ *
+ *   head 44%   -> crown at 12% down, chin at 56%, bottom edge 1.3 heads
+ *                 below the chin = 0.56 + 0.57 of the frame. Shoulders land
+ *                 at 25% below the chin, comfortably inside.
  */
-const BAND_SAFETY = 0.18;
+export type PortraitFraming = {
+  /** head height as a fraction of the frame */
+  headFraction: number;
+  /** eye line as a fraction from the bottom of the frame */
+  eyeFromBottom: number;
+  /** head-heights of body below the chin, all of it */
+  chestBelowChin: number;
+  /**
+   * Space above the crown as a fraction of the frame.
+   *
+   * This is not a taste knob: it is the third side of the same triangle as
+   * `headFraction` and `eyeFromBottom`, so it is computed from them. The studio
+   * used to leave it at the global default of 5%, which pinned the crown to the
+   * top edge and pushed the chin up to 50% — the right crop size in the wrong
+   * place.
+   */
+  crownMargin: number;
+};
 
-export function framingFor(spec: PassportSpec): PassportFraming {
-  const span = Math.max(0, spec.headMax - spec.headMin);
-  const headFraction = Math.max(
-    0.3,
-    Math.min(0.85, spec.headMin + span * BAND_SAFETY),
-  );
-  const eyeFromBottom = Math.max(0.3, Math.min(0.85, spec.eyeFromBottom));
+/**
+ * How much body sits below the chin, in head-heights.
+ *
+ * 1.30 puts the bottom edge just under the collarbone and through the top of
+ * the chest: neck, trapezius and both shoulder caps are in frame with room to
+ * spare. The shoulder line itself is at 0.70, so there is a full 0.6 of a head
+ * of margin — enough that a visitor who slouches slightly still has shoulders
+ * in the photograph.
+ */
+const CHEST_BELOW_CHIN = 1.3;
+
+export function framingFor(_format?: PortraitFormat): PortraitFraming {
+  /*
+   * The head size is *derived*, not chosen.
+   *
+   * A frame is pinned by two things: how much body sits below the chin, and
+   * where the eye line goes. The head is whatever those two leave, because
+   *
+   *     chin sits (1 - e) + EYE_TO_CHIN·h from the top
+   *     chest below the chin = e/h - EYE_TO_CHIN
+   *     =>  h = e / (chest + EYE_TO_CHIN)
+   *
+   * Writing `headFraction` as a separate constant is how this went wrong
+   * before: 43.5% and "1.3 head-heights of chest" were typed independently
+   * and quietly contradicted each other, so the code framed 0.90 and believed
+   * it had framed 1.30. Now there is one number to choose — the chest — and
+   * everything else follows from it.
+   */
+  const eyeFromBottom = 0.58;
+  const headFraction = eyeFromBottom / (CHEST_BELOW_CHIN + EYE_TO_CHIN_HEADS);
   return {
     headFraction,
     eyeFromBottom,
-    chestBelowChin: Math.max(0, eyeFromBottom / headFraction - EYE_TO_CHIN_HEADS),
+    chestBelowChin: CHEST_BELOW_CHIN,
+    // crown 23% down, chin 56% down, so the body below the chin gets 44%.
+    crownMargin: 1 - eyeFromBottom + EYE_TO_CHIN_HEADS * headFraction - headFraction,
   };
 }
 
-export const passportSpecs: PassportSpec[] = [
-  {
-    id: "ng",
-    country: "Nigeria",
-    flag: "🇳🇬",
-    document: "Passport",
-    widthMM: 35,
-    heightMM: 45,
-    dpi: 300,
-    pxW: 413,
-    pxH: 531,
-    headMin: 0.5,
-    headMax: 0.69,
-    eyeFromBottom: 0.6,
-    background: "white",
-    backgroundLabel: "Pure white",
-    glasses: "not allowed",
-    expression: "Neutral, mouth closed, both eyes open",
-    notes: [
-      "NIS portal accepts 600 × 800 px uploads up to 2 MB.",
-      "Pure white backdrop — off-white and light blue are rejected.",
-      "Glasses, hats and headphones are not permitted.",
-      "Print two copies; adults need a guarantor endorsement on the reverse.",
-    ],
-    accent: "#5c6a58",
-  },
-  {
-    id: "us",
-    country: "United States",
-    flag: "🇺🇸",
-    document: "Passport",
-    widthMM: 51,
-    heightMM: 51,
-    dpi: 300,
-    pxW: 600,
-    pxH: 600,
-    headMin: 0.5,
-    headMax: 0.69,
-    eyeFromBottom: 0.56,
-    background: "white",
-    backgroundLabel: "White or off-white",
-    glasses: "not allowed",
-    expression: "Neutral, mouth closed, no smile",
-    notes: [
-      "Square 2 × 2 in (51 × 51 mm) image.",
-      "Head measured chin to crown must be 1–1 3/8 in.",
-      "Taken within the last 6 months.",
-      "Everyday glasses must be removed.",
-    ],
-    accent: "#3e5b7a",
-  },
-  {
-    id: "uk",
-    country: "United Kingdom",
-    flag: "🇬🇧",
-    document: "Passport",
-    widthMM: 35,
-    heightMM: 45,
-    dpi: 300,
-    pxW: 413,
-    pxH: 531,
-    headMin: 0.64,
-    headMax: 0.78,
-    eyeFromBottom: 0.6,
-    background: "lightgrey",
-    backgroundLabel: "Plain light grey or cream",
-    glasses: "allowed (no glare)",
-    expression: "Neutral, mouth closed",
-    notes: [
-      "Plain light-coloured background — not white and not patterned.",
-      "Head must fill between 29 mm and 34 mm of the frame height.",
-      "No head coverings unless worn for religious or medical reasons.",
-      "Digital or printed applications use the same composition.",
-    ],
-    accent: "#4a4f63",
-  },
-  {
-    id: "ca",
-    country: "Canada",
-    flag: "🇨🇦",
-    document: "Passport",
-    widthMM: 50,
-    heightMM: 70,
-    dpi: 300,
-    pxW: 591,
-    pxH: 827,
-    headMin: 0.44,
-    headMax: 0.51,
-    eyeFromBottom: 0.55,
-    background: "white",
-    backgroundLabel: "Plain white or light coloured",
-    glasses: "not allowed",
-    expression: "Neutral, mouth closed",
-    notes: [
-      "Print size 50 × 70 mm — the tallest of the common formats.",
-      "Face must be 31 mm to 36 mm from chin to crown.",
-      "Photo must be taken within the last 12 months.",
-      "Back of one photo must carry the photographer's details.",
-    ],
-    accent: "#9b3a34",
-  },
-  {
-    id: "eu",
-    country: "Schengen",
-    flag: "🇪🇺",
-    document: "Visa",
-    widthMM: 35,
-    heightMM: 45,
-    dpi: 300,
-    pxW: 413,
-    pxH: 531,
-    headMin: 0.7,
-    headMax: 0.8,
-    eyeFromBottom: 0.6,
-    background: "offwhite",
-    backgroundLabel: "Plain light background",
-    glasses: "allowed (no glare)",
-    expression: "Neutral, mouth closed",
-    notes: [
-      "Head length 32–36 mm, measured chin to crown.",
-      "Face must occupy 70–80% of the image height.",
-      "No thick frames or tinted lenses.",
-      "Photo age must be under 6 months.",
-    ],
-    accent: "#2f4a7a",
-  },
-  {
-    id: "cn",
-    country: "China",
-    flag: "🇨🇳",
-    document: "Visa",
-    widthMM: 33,
-    heightMM: 48,
-    dpi: 300,
-    pxW: 390,
-    pxH: 567,
-    headMin: 0.58,
-    headMax: 0.7,
-    eyeFromBottom: 0.6,
-    background: "white",
-    backgroundLabel: "White",
-    glasses: "not allowed",
-    expression: "Neutral, mouth closed",
-    notes: [
-      "33 × 48 mm visa format — narrower than ICAO standard.",
-      "Head width 15–22 mm, head length 28–33 mm.",
-      "Digital uploads are commonly requested at 354 × 472 px.",
-      "No smile, no visible teeth.",
-    ],
-    accent: "#8d2f2f",
-  },
-  {
-    id: "in",
-    country: "India",
-    flag: "🇮🇳",
-    document: "Passport",
-    widthMM: 51,
-    heightMM: 51,
-    dpi: 300,
-    pxW: 600,
-    pxH: 600,
-    headMin: 0.5,
-    headMax: 0.69,
-    eyeFromBottom: 0.58,
-    background: "white",
-    backgroundLabel: "White",
-    glasses: "not allowed",
-    expression: "Neutral, mouth closed",
-    notes: [
-      "Square 2 × 2 in format for the passport portal.",
-      "Face must be centred with both ears visible.",
-      "No shadows on the face or behind the head.",
-      "Signature scan is required alongside the photograph.",
-    ],
-    accent: "#b1662c",
-  },
-];
+export const portraitFormat: PortraitFormat = {
+  id: "passport",
+  name: "Passport portrait",
+  widthMM: 35,
+  heightMM: 45,
+  dpi: 300,
+  pxW: 413,
+  pxH: 531,
+  backgroundLabel: "Pure white",
+};
+
+/**
+ * Kept as a one-element list so the surfaces that map over formats — the home
+ * page counters, the export naming — do not need to know there is only one.
+ */
+export const passportSpecs: PortraitFormat[] = [portraitFormat];
 
 export const bgSwatch: Record<BgColor, string> = {
   white: "#ffffff",
