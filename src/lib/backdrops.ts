@@ -97,8 +97,14 @@ export const backdrops: Backdrop[] = [
     name: "Studio Red",
     group: "passport",
     kind: "solid",
-    base: "#b0273a",
-    swatch: "#b0273a",
+    /*
+     * Matched by sampling the owner's reference photograph: a bright, fully
+     * saturated paper red, not a dark wine. The reference reads rgb(246,46,59)
+     * across the flat areas; the darker values near its top edge are the
+     * original studio's falloff, which a passport ground must not reproduce.
+     */
+    base: "#f5303d",
+    swatch: "#f5303d",
     note: "Plain, evenly lit — a colour portrait ground; no authority accepts red",
     creative: true,
   },
