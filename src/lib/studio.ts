@@ -27,6 +27,93 @@ export type PassportSpec = {
   accent: string;
 };
 
+/**
+ * How far below the eyes the chin sits, in head-heights.
+ *
+ * MediaPipe's box ends at the chin and the eyes are 0.42 of the way down it,
+ * so 0.58 of a box remains. A whole head is 1.35 boxes: the 0.35 of crown
+ * above the box plus the box. Hence 0.58 / 1.35 = 0.4296.
+ */
+const EYE_TO_CHIN_HEADS = 0.58 / 1.35;
+
+/**
+ * Everything a passport crop needs, derived from the authority's own numbers.
+ *
+ * Getting this wrong is what made the frame stop at the chin for months, so
+ * the whole thing is computed in one place rather than typed into seven specs.
+ *
+ * A passport crop is pinned by two things at once: the head is `h` of the
+ * frame height, and the eye line is `e` of the *bottom* of the frame. Once
+ * both are fixed, so is everything else:
+ *
+ *   eye sits (1 - e) of the frame from the top
+ *   the chin sits EYE_TO_CHIN head-heights below the eye
+ *   so the chin is at (1 - e) + EYE_TO_CHIN·h from the top
+ *   and everything below it is:   e/h - EYE_TO_CHIN
+ *
+ * EYE_TO_CHIN is 0.58 / 1.35, not 0.42 / 1.35. The eye is 0.42 of the way
+ * down the *box*, so what remains between the eye and the chin is 0.58 of a
+ * box — and a head is 1.35 boxes (0.35 of crown above the box plus the box).
+ * Getting that ratio wrong is a 0.12 head-height error, which is the whole
+ * difference between the frame reaching the chest and stopping at the neck.
+ *
+ * That makes the head size the only real choice, and it is a trade:
+ *
+ *   head at the TOP of the band (69%)  -> 0.44 head-heights of chest: chin
+ *                                          and a sliver of neck
+ *   head at the MIDDLE (59.5%)         -> 0.58: the collarbone
+ *   head at the BOTTOM (50%)           -> 0.77: the upper chest
+ *
+ * The owner asked for a frame that runs "from head to chest", so this takes
+ * the bottom of the band — the largest crop the authority allows — with a
+ * small margin so detector noise cannot push the head under `headMin` and
+ * flip a correct picture to failing. Asking for a full 1.45 head-heights
+ * would need the eye line down at 38% of the frame, which is a waist-up
+ * portrait and is not what these authorities accept.
+ *
+ * So the chest is not a knob to be turned — it is what the band and the eye
+ * line leave behind, and the studio shows all of it rather than cropping it
+ * away. `headFraction` uses the middle of the band because that is the
+ * composition the photographer would actually choose; a value at either edge
+ * would flip between pass and fail on detector noise.
+ *
+ * If this and the band ever disagree, the band wins on screen and the
+ * checklist says so — the numbers here only decide the crop.
+ */
+export type PassportFraming = {
+  /** head height as a fraction of the frame — middle of the authority band */
+  headFraction: number;
+  /** eye line as a fraction from the bottom of the frame */
+  eyeFromBottom: number;
+  /** head-heights of body that fall below the chin, all of it */
+  chestBelowChin: number;
+};
+
+/**
+ * How far above `headMin` to frame, as a fraction of the band.
+ *
+ * Zero would be the most generous frame possible and also the most fragile:
+ * the head would sit exactly on the lower edge of what the authority accepts,
+ * so a centimetre of movement would put it out of range. 0.18 of the band
+ * (about 3.5 percentage points for Nigeria) costs almost nothing in chest and
+ * leaves the head comfortably inside.
+ */
+const BAND_SAFETY = 0.18;
+
+export function framingFor(spec: PassportSpec): PassportFraming {
+  const span = Math.max(0, spec.headMax - spec.headMin);
+  const headFraction = Math.max(
+    0.3,
+    Math.min(0.85, spec.headMin + span * BAND_SAFETY),
+  );
+  const eyeFromBottom = Math.max(0.3, Math.min(0.85, spec.eyeFromBottom));
+  return {
+    headFraction,
+    eyeFromBottom,
+    chestBelowChin: Math.max(0, eyeFromBottom / headFraction - EYE_TO_CHIN_HEADS),
+  };
+}
+
 export const passportSpecs: PassportSpec[] = [
   {
     id: "ng",

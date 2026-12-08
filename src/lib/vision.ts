@@ -26,6 +26,19 @@ export type FaceBox = {
   chin: number;
 };
 
+/**
+ * Where the eyes sit inside MediaPipe's face box.
+ *
+ * This has to match HEAD_EYES_RATIO in `composite.ts`, which is what the crop
+ * solver uses. They were 0.42 here and 0.40 there, and a 2% disagreement is
+ * worth about 0.1 head-heights of chest — the difference between the frame
+ * reaching the collarbone and stopping at it. vision.ts has no imports by
+ * design (it is the WASM edge and must load before anything else), so the
+ * value is duplicated rather than imported, and the framing suite asserts the
+ * two agree.
+ */
+const HEAD_EYES_RATIO = 0.42;
+
 export type FaceSnapshot = {
   faces: number;
   face: FaceBox | null;
@@ -205,8 +218,8 @@ export class FaceTracker {
       };
       const headFraction = face.h;
       // MediaPipe's face box includes forehead & chin, not hair volume; eyes sit
-      // roughly 42% down the box, so eye line from the bottom of the frame is:
-      const eyeY = face.headTop + face.h * 0.42;
+      // HEAD_EYES_RATIO down the box, so the eye line from the bottom is:
+      const eyeY = face.headTop + face.h * HEAD_EYES_RATIO;
       const eyeFromBottom = 1 - eyeY;
       const snap: FaceSnapshot = {
         faces: n,
