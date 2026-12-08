@@ -1,4 +1,4 @@
-import type { PassportSpec } from "./studio";
+import { framingFor, type PortraitFormat } from "./studio";
 import type { FaceSnapshot, LumaStats } from "./vision";
 
 export type CheckState = "pass" | "warn" | "fail" | "idle";
@@ -24,7 +24,7 @@ export type Checklist = {
 const P = (v: number) => `${Math.round(v * 100)}%`;
 
 export function evaluateChecklist(
-  spec: PassportSpec,
+  spec: PortraitFormat,
   face: FaceSnapshot | null,
   luma: LumaStats | null,
   opts: {
@@ -35,6 +35,13 @@ export function evaluateChecklist(
      */
     backdropIsCompliant: boolean | null;
     detectorReady: boolean;
+    /**
+     * The camera is too close to fit head-to-shoulders in the frame — the
+     * designed crop is taller than the sensor can supply. Optional so callers
+     * that do not compute geometry (tests, the imported-photo path) behave as
+     * before.
+     */
+    tooClose?: boolean;
   },
 ): Checklist {
   const checks: Check[] = [];
@@ -55,17 +62,25 @@ export function evaluateChecklist(
 
   if (face?.headFraction != null) {
     const hf = face.headFraction;
-    const inRange = hf >= spec.headMin && hf <= spec.headMax;
-    const near = hf >= spec.headMin - 0.06 && hf <= spec.headMax + 0.06;
+    /*
+     * There is no national band any more — the frame is a composition, and its
+     * head size follows from how much body it shows. So the target is the
+     * composition's own head fraction, with a tolerance either side: close
+     * enough to move, and the head simply needs to be bigger or smaller in
+     * shot.
+     */
+    const target = framingFor(spec).headFraction;
+    const inRange = Math.abs(hf - target) <= 0.06;
+    const near = Math.abs(hf - target) <= 0.11;
     checks.push({
       id: "head-size",
       label: "Head height on the grid",
       state: inRange ? "pass" : near ? "warn" : "fail",
-      value: `${P(hf)} · target ${P(spec.headMin)}–${P(spec.headMax)}`,
+      value: `${P(hf)} · target ${P(target)}`,
       fix:
-        hf < spec.headMin
-          ? "Come a little closer to the camera, or raise the zoom."
-          : "Step back slightly — your head is filling too much of the frame.",
+        hf < target
+          ? "Come a little closer, or raise the zoom, so your head fills more of the frame."
+          : "Step back a little — your head is filling too much of the frame, and that crops the shoulders off.",
       weight: 3,
     });
   } else {
@@ -79,9 +94,31 @@ export function evaluateChecklist(
     });
   }
 
+  if (opts.tooClose) {
+    /*
+     * Standing too close is not a head-size problem, it is the reason the
+     * frame cannot include the shoulders. Saying "come closer" here would be
+     * exactly backwards, so it gets its own line and its own word.
+     */
+    /*
+     * The crop is capped by the camera frame, so the head comes out larger than
+     * the composition asks for and the frame ends up tighter than head-to-
+     * shoulders. Shoulders usually still make it in — so this must NOT claim
+     * they are missing. It says what is true: the frame is tight.
+     */
+    checks.push({
+      id: "framing-distance",
+      label: "Room to step back",
+      state: "warn",
+      value: "tight frame",
+      fix: "Take a step back for the full head-and-shoulders frame — closer in, the camera runs out of room and crops tighter.",
+      weight: 2,
+    });
+  }
+
   if (face?.eyeFromBottom != null) {
     const eye = face.eyeFromBottom;
-    const target = spec.eyeFromBottom;
+    const target = framingFor(spec).eyeFromBottom;
     const diff = Math.abs(eye - target);
     checks.push({
       id: "eye-line",
@@ -166,7 +203,7 @@ export function evaluateChecklist(
             ? "within range"
             : "close to the edge"
           : `${spec.backgroundLabel} preferred`,
-        fix: `This authority wants a ${spec.backgroundLabel.toLowerCase()} background.`,
+        fix: `A passport wants a ${spec.backgroundLabel.toLowerCase()} background.`,
         weight: 1,
       });
     } else {
@@ -187,7 +224,7 @@ export function evaluateChecklist(
          */
         state: luma.bgNeutrality > 0.9 ? "pass" : "warn",
         value: luma.bgNeutrality > 0.9 ? "clean and even" : "busy behind you",
-        fix: `Stand against a plain, evenly lit wall. ${spec.country} wants ${spec.backgroundLabel.toLowerCase()}, and the studio no longer paints it for you — the camera shows exactly what is there.`,
+        fix: `Stand against a plain, evenly lit wall. A passport wants ${spec.backgroundLabel.toLowerCase()}, and the studio does not paint it for you — the camera shows exactly what is there.`,
         weight: 1,
       });
     }

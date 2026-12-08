@@ -117,7 +117,17 @@ export default function StudioStage({
            * the cap has to be written as a width.
            */
           width: "100%",
-          maxWidth: `calc(min(76svh, 780px) * ${aspect})`,
+          /*
+           * As large as the viewport allows, in both directions.
+           *
+           * The frame carries head, neck and shoulders now, so it wants height
+           * — a short stage puts the shoulders below the fold of the
+           * viewfinder even though they are in the file. 94svh with an
+           * 1100px ceiling takes the full column on a laptop and does not
+           * overflow on a short window; the width follows from the aspect
+           * ratio, so it grows in both directions at once.
+           */
+          maxWidth: `calc(min(94svh, 1100px) * ${aspect})`,
         }}
       >
         {/*

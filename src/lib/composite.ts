@@ -9,6 +9,12 @@ export type FrameGeometry = {
   sw: number;
   sh: number;
   mirrored: boolean;
+  /**
+   * The camera could not supply the designed head-to-shoulders rectangle —
+   * usually because the visitor is standing too close. The frame is still
+   * valid, but it is tighter than the guide promises, so the studio says so.
+   */
+  tooClose?: boolean;
 };
 
 /**
@@ -38,7 +44,13 @@ export type Framing = {
    *  "crown" — pin the top of the head, let the body fall where it may.
    */
   anchor?: "eye" | "crown";
-  /** anchor="crown": margin above the crown, as a fraction of crop height */
+  /**
+   * anchor="crown": margin above the crown, as a fraction of crop height.
+   *
+   * The composition decides this — see `portraitFraming`. The old default of
+   * 5% drove the crown into the top edge and pushed the chin to the middle of
+   * the frame, which looks like a face hovering in white space.
+   */
   crownMargin?: number;
   /**
    * Portrait framing. When set, the crop is not allowed to dip below the top
@@ -106,7 +118,7 @@ export function computeGeometry(
   face: FaceBox | null,
   f: Framing,
 ): FrameGeometry {
-  if (!vw || !vh) return { sx: 0, sy: 0, sw: 1, sh: 1, mirrored: false };
+  if (!vw || !vh) return { sx: 0, sy: 0, sw: 1, sh: 1, mirrored: false, tooClose: false };
 
   // Largest rectangle of the target aspect that fits inside the video.
   const maxW = Math.min(vw, vh * aspect);
@@ -126,6 +138,11 @@ export function computeGeometry(
   let cropH: number;
   let eyeY: number | null = null;
   let hasFace = false;
+  /**
+   * True when the designed crop is taller than any rectangle of this aspect
+   * that fits in the camera frame — usually because the visitor is too close.
+   */
+  let tooClose = false;
 
   // A malformed box (missing centre, NaN from a half-initialised model) must
   // not poison the crop maths — NaN here became a fully black export once.
@@ -153,8 +170,19 @@ export function computeGeometry(
     // is floored by the chest, and the band then clamps it back — the two
     // constraints are applied in that order deliberately, because the band is
     // the one an officer measures.
+    /*
+     * Head-to-shoulders needs a frame roughly 2.3 head-heights tall. On a
+     * close-up subject that is taller than the sensor has pixels, and the old
+     * code did not notice: it asked for the crop anyway, the `sy` clamp pushed
+     * it back to zero, and the eye line quietly slid from 58% to 79% while the
+     * chest figure looked fine. The crop is capped at the sensor *before* the
+     * anchor is solved, so what comes out is a real rectangle of the camera
+     * image, scaled to fill the print — never a rectangle that starts above
+     * y=0.
+     */
     const chestH = headPx * (1 + Math.max(0, f.chestBelowChin ?? 0));
-    const wantH = Math.max(chestH, headPx / Math.max(0.06, Math.min(0.85, f.headFraction)));
+    const wantHRaw = Math.max(chestH, headPx / Math.max(0.06, Math.min(0.85, f.headFraction)));
+    const wantH = Math.min(wantHRaw, maxH);
     /*
      * Don't crop so hard the export turns to mush — but express that as a
      * fraction of the source, not a fixed pixel count. The old 460px floor was
@@ -171,9 +199,29 @@ export function computeGeometry(
      * export that honours the contract beats a sharp one that ignores it, and
      * the frame is rendered at 600 dpi on the way out anyway.
      */
-    const minH = Math.min(maxH, vh * 0.2);
+    /*
+     * The floor exists only to stop a degenerate crop when the head is a
+     * handful of pixels. 0.2 of the sensor is far too high for a passport: a
+     * visitor who steps back to head-to-shoulders distance has a head around
+     * 18% of the sensor, and a 0.2 floor then refuses the crop they just
+     * earned and stops the frame short of the chest. The floor is now
+     * expressed in head-heights instead, which is the unit that actually
+     * matters here.
+     */
+    const minH = Math.min(maxH, Math.max(48, headPx * 0.9));
     // Only the zoom may trim further; the head-size solver is never overridden.
     cropH = Math.min(maxH, Math.max(minH, wantH / Math.max(0.7, f.zoom)));
+
+    /*
+     * When the sensor cannot supply the designed rectangle, the head comes out
+     * larger than asked for and the frame ends up tighter than head-to-
+     * shoulders. There is no fixing that in the maths — a 16:9 camera has 560
+     * pixels of vertical room in a 35:45 crop and a close-up subject needs
+     * more. So the geometry reports the shortfall and the studio asks the
+     * visitor to step back, instead of quietly delivering a different
+     * photograph from the one the guide is drawing.
+     */
+    if (wantHRaw > maxH + 1) tooClose = true;
   } else {
     cropH = Math.min(maxH, (vh * Math.min(1, Math.max(0.45, f.fallbackFill))) / Math.max(0.7, f.zoom));
   }
@@ -271,6 +319,7 @@ export function computeGeometry(
     sw: safe(cropW, vw),
     sh: safe(cropH, vh),
     mirrored: false,
+    tooClose,
   };
 }
 

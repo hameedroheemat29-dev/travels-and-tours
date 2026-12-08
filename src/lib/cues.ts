@@ -9,8 +9,15 @@ import type { Cue } from "@/components/ada-coach";
 export const passportCues: Cue[] = [
   {
     id: "frame",
-    line: "Let's set your frame. Sit or stand facing the camera, about an arm's length away.",
-    note: "An arm's length gives the lens room to read your head height correctly.",
+    line: "Let's set your frame. Face the camera and take a step back — far enough that your head, neck and shoulders are all in view.",
+    /*
+     * This used to say "about an arm's length away", which was right when the
+     * frame was a tight head crop and is wrong now: at arm's length the camera
+     * cannot fit head-to-shoulders and crops tighter than the guide promises.
+     * The whole point of Request 12 is the body, so the first instruction has
+     * to be the one that makes room for it.
+     */
+    note: "Head to shoulders is a taller frame than a face alone, so it needs more distance, not less.",
   },
   {
     id: "shoulders",
@@ -49,8 +56,8 @@ export const passportCues: Cue[] = [
   },
   {
     id: "background",
-    line: "Now the wall behind you. Stand close to it, against something plain, with nothing bright or busy in the frame.",
-    note: "The studio paints nothing — the camera shows the real room, so the room has to be right.",
+    line: "Now the wall behind you. Stand against something plain, with nothing bright or busy in the frame.",
+    note: "The studio paints nothing — the camera shows the real room, so the room has to be right. Keep your distance from the lens; the wall can be a couple of steps behind you.",
   },
   {
     id: "hold",
