@@ -25,6 +25,16 @@ type Props = {
   onEnabledChange?: (enabled: boolean) => void;
   className?: string;
   compact?: boolean;
+  /**
+   * Speak, don't print.
+   *
+   * The script on screen was a caption track for the voice — useful when the
+   * words had to be read, redundant when they are being spoken by a voice the
+   * visitor can hear. On the passport stage this collapses her to a small
+   * presence: the mark, the live level, and a mute. Nothing to read, so nothing
+   * competing with the photograph.
+   */
+  silent?: boolean;
 };
 
 /**
@@ -44,6 +54,7 @@ export default function AdaCoach({
   onEnabledChange,
   className,
   compact,
+  silent = false,
 }: Props) {
   const [pref, setPref] = useState<VoicePref>({ enabled: true, rate: 0.94, voiceURI: null });
   const [unlocked, setUnlocked] = useState(false);
@@ -144,6 +155,22 @@ export default function AdaCoach({
     [cues, onCueChange, clearTimers],
   );
 
+  /**
+   * Silent mode has no play button, so she has to start herself.
+   *
+   * Collapsing the panel removed the only affordance that ever called `run(0)`,
+   * which would have left her mute and invisible at once. The visitor's gesture
+   * still happens — it is the click that turns the camera on — so the cue can
+   * legitimately begin the moment there is a feed to talk about.
+   */
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!silent || !active || startedRef.current) return;
+    if (!pref.enabled || !supported) return;
+    startedRef.current = true;
+    void run(0);
+  }, [silent, active, pref.enabled, supported, run]);
+
   const stop = useCallback(() => {
     cancelRef.current = true;
     clearTimers();
@@ -202,6 +229,66 @@ export default function AdaCoach({
       )),
     [playing],
   );
+
+  /*
+   * Silent presence: she is in the room, but the room is a booth. A person, not
+   * a panel — so there is no card, no caption, no script, no progress rail. Only
+   * the mark, the speaking level and the one control that matters (mute).
+   */
+  if (silent) {
+    return (
+      <div className={cn("flex items-center gap-2.5", className)} title={supported ? "Ada is speaking the cues aloud" : "This browser has no speech engine, so Ada cannot speak"}>
+        <div className="relative shrink-0">
+          <div className="grid h-8 w-8 place-items-center rounded-full bg-ink text-bone">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3.5v8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <circle cx="12" cy="12" r="4.4" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M6 20.5c1.4-2.4 3.4-3.6 6-3.6s4.6 1.2 6 3.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </div>
+          <span
+            className={cn(
+              "absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-paper transition-colors",
+              playing ? "bg-sage" : pref.enabled && supported ? "bg-brass" : "bg-ink/25",
+            )}
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 text-brass-deep" aria-hidden="true">
+          {playing ? <span className="flex items-end gap-[2px]">{speakingBars}</span> : <span className="text-[0.625rem] font-semibold uppercase tracking-[0.14em] text-ink-mute">Ada</span>}
+        </div>
+
+        {/* Her words are spoken, not displayed. This label is the only text. */}
+        <span className="sr-only" aria-live="polite">
+          {playing && current ? current.line : ""}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => setEnabled(!pref.enabled)}
+          aria-pressed={pref.enabled}
+          className={cn(
+            "focus-ring ml-auto grid h-7 w-7 place-items-center rounded-full border transition-colors",
+            pref.enabled ? "border-sage/40 bg-sage/10 text-sage" : "border-line text-ink-mute",
+          )}
+          title={pref.enabled ? "Mute Ada" : "Unmute Ada"}
+        >
+          {pref.enabled ? (
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 6v4h2.2L9 13V3L5.2 6H3Z" fill="currentColor" />
+              <path d="M11.2 5.6a3.4 3.4 0 0 1 0 4.8M12.8 4a5.6 5.6 0 0 1 0 8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 6v4h2.2L9 13V3L5.2 6H3Z" fill="currentColor" />
+              <path d="m11 6 3 4M14 6l-3 4" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+            </svg>
+          )}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div

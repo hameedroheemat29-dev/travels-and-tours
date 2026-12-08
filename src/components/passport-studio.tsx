@@ -47,7 +47,16 @@ export default function PassportStudio() {
    * So the studio takes the most generous frame that still passes, and the
    * chest follows from it arithmetically instead of being guessed at.
    */
-  const [framing, setFraming] = useState<Framing>({
+  /*
+   * Fixed, not adjustable.
+   *
+   * There used to be sliders here for zoom and head height, and a "reset"
+   * button — a framing console under a booth. But the numbers were never the
+   * visitor's to choose: `framingFor` derives them from the one composition,
+   * and a passport photograph has no taste to express. The auto-solver already
+   * places the head; nothing on the surface needed to move.
+   */
+  const [framing] = useState<Framing>({
     ...defaultFraming,
     ...framingFor(),
   });
@@ -490,8 +499,8 @@ export default function PassportStudio() {
     setUploaded(c);
     setFace(null);
     setCaptured(null);
-    setToast("Working from your photo now. Seat your head on the grid with zoom and nudge — the camera is not being used.");
-    void ada().speak("Got it. I'll work from your photograph rather than the camera. Use the zoom and nudge to seat your head on the gold grid.");
+    setToast("Working from your photo now — the camera is not being used.");
+    void ada().speak("Got it. I'll work from your photograph rather than the camera, and seat your head on the gold guide myself.");
   }, []);
 
   /* ---------------- exports ---------------- */
@@ -586,9 +595,6 @@ export default function PassportStudio() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h1 className="display-lg text-[1.9rem] sm:text-[2.4rem]">Passport space</h1>
-              <p className="mt-1 text-[0.875rem] leading-relaxed text-ink-mute">
-                Frame your head, neck and shoulders. Ada guides; the shutter fires itself.
-              </p>
             </div>
             <div className="flex items-center gap-2">
               <EngineChip label="Face engine" state={engine.fd} onRetry={() => bootEngines()} />
@@ -644,12 +650,12 @@ export default function PassportStudio() {
               sublabel={`${spec.widthMM} × ${spec.heightMM} mm`}
               overlay="passport"
               /*
-               * The glass is the photograph, not a camera viewfinder. What the
-               * visitor is looking at *is* the file that gets downloaded — same
-               * crop, same aspect, same margins — so the stage should look like
-               * the print rather than a sensor feeding it.
+               * The glass carries the picture and the gold guide, nothing else.
+               * The crop in the canvas is already the exact crop that gets
+               * exported, so the sensor chips, film speeds and corner marks were
+               * only ever describing a camera the visitor never sees.
                */
-              framed
+              bare
               guide={guide}
               flashKey={flashKey}
               face={face}
@@ -809,85 +815,25 @@ export default function PassportStudio() {
 
             </div>
 
-            {/*
-              One line of framing, not a control panel.
 
-              This used to be a card with three sliders, a checkbox, a Reset
-              link and a paragraph of explanation — a small hobbyist app sitting
-              directly under a camera that is supposed to feel like a booth.
-              The numbers were all derived from the authority already, so there
-              was nothing for the visitor to decide. Auto-frame is on by
-              default and solves it; anyone who wants to override still can.
-            */}
-            <details className="group rounded-xl border border-line bg-paper/70 px-3 py-2">
-              <summary className="focus-ring flex cursor-pointer list-none items-center gap-2 text-[0.75rem] font-medium text-ink-mute [&::-webkit-details-marker]:hidden">
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="transition-transform group-open:rotate-90">
-                  <path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                Framing
-                <span className="ml-auto tabular-nums text-ink-mute/70">
-                  head {Math.round(framing.headFraction * 100)}% · zoom {framing.zoom.toFixed(2)}×
-                </span>
-              </summary>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <label className="block">
-                  <span className="flex items-center justify-between text-[0.6875rem] font-medium text-ink-mute">
-                    Zoom <span className="tabular-nums">{framing.zoom.toFixed(2)}×</span>
-                  </span>
-                  <input type="range" min={0.7} max={1.4} step={0.01} value={framing.zoom} onChange={(e) => setFraming((f) => ({ ...f, zoom: Number(e.target.value) }))} className="lm-range mt-2 w-full" />
-                </label>
-                <label className="block">
-                  <span className="flex items-center justify-between text-[0.6875rem] font-medium text-ink-mute">
-                    Head height <span className="tabular-nums">{Math.round(framing.headFraction * 100)}%</span>
-                  </span>
-                  <input type="range" min={0.35} max={0.85} step={0.005} value={framing.headFraction} onChange={(e) => setFraming((f) => ({ ...f, headFraction: Number(e.target.value) }))} className="lm-range mt-2 w-full" />
-                </label>
-                <label className="flex items-center gap-1.5 text-[0.6875rem] text-ink-mute">
-                  <input type="checkbox" checked={framing.auto > 0.5} onChange={(e) => setFraming((f) => ({ ...f, auto: e.target.checked ? 1 : 0 }))} className="accent-brass" />
-                  Auto-frame my head
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setFraming({ ...defaultFraming, ...framingFor(spec) })}
-                  className="justify-self-start text-[0.6875rem] font-medium text-brass-deep underline decoration-brass/40 underline-offset-4 hover:decoration-brass"
-                >
-                  Reset to {spec.name}
-                </button>
-              </div>
-            </details>
           </div>
 
           {/* right rail */}
           <div className="space-y-4">
             {/*
-              compact: the cue's second line of explanation is good writing and
-              terrible coaching — it doubles the height of the sidebar while
-              someone is trying to read one instruction and hold a posture.
-            */}
-            {/*
-              One line where the compliance panel used to be.
+              Ada speaks; she does not print.
 
-              The panel listed seven measurements, a score and a progress count —
-              a dashboard beside someone holding a posture. Most of it restated
-              what the shutter already says by locking. What survives is the
-              single thing the visitor cannot infer from a locked button: why.
+              The script was a caption track for a voice the visitor can hear,
+              and a script beside a photograph is an instruction sheet. With the
+              words gone she is a presence and a mute, and the only text on this
+              side of the page is the result once there is one.
             */}
-            {hasFeed && !checklist.ready && (() => {
-              const blocked = checklist.checks.find((c) => c.state === "fail");
-              if (!blocked) return null;
-              return (
-                <p className="rounded-2xl border border-line bg-paper px-3.5 py-3 text-[0.75rem] leading-relaxed text-ink-mute shadow-soft">
-                  <span className="font-semibold text-ink">Shutter locked.</span>{" "}
-                  {blocked.fix}
-                </p>
-              );
-            })()}
-
             <AdaCoach
               cues={cues}
               statusLine={statusLine}
               active={hasFeed}
               compact
+              silent
               onEnabledChange={(on) => postureVoice.current?.setMuted(!on)}
             />
 
@@ -956,10 +902,7 @@ export default function PassportStudio() {
                     <path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
                   </svg>
                   <p className="mt-2 text-[0.75rem] leading-relaxed text-ink-mute">
-                    {autoShoot && !uploaded
-                      ? "When the checklist turns green, hold still and the shutter fires itself."
-                      : "When the checklist is green, take the photograph."}
-                    <br />Your frame and exports appear here.
+                    Your passport photograph appears here.
                   </p>
                 </div>
               )}
