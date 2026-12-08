@@ -241,15 +241,17 @@ export default function PassportStudio() {
 
   /* ---------------- capture at print resolution ---------------- */
   const capture = useCallback(async () => {
-    if (!checklist.ready) {
-      // If the only thing standing between them and a frame is the paper, say
-      // that plainly. "Fix the red items" is unhelpful when the item is the
-      // background they deliberately chose.
-      if (backdrop.creative) {
-        setToast("Studio Red is a colour portrait paper — no passport authority accepts it, so the shutter stays locked. Pick white, grey, ivory or pale blue to take a passport frame.");
-        void ada().speak("Red won't be accepted on a passport. I can hold the shutter for a colour portrait, but not for a document.");
-        return;
-      }
+    /*
+     * Studio Red is a deliberate choice, not an error.
+     *
+     * The checklist already drops its score for a non-compliant paper and
+     * says so in the panel; blocking the shutter as well made the red
+     * background impossible to shoot at all. The owner asked for red, so red
+     * takes a photograph. The advisory stays on screen and the export carries
+     * the same warning, because shipping a file quietly labelled "passport"
+     * with a red ground would be the dishonest version of this.
+     */
+    if (!checklist.ready && !backdrop.creative) {
       setToast("The shutter is locked — fix the red items in the checklist first.");
       void ada().speak("Not yet. Look at the red line in your checklist and fix that first.");
       return;
@@ -306,9 +308,11 @@ export default function PassportStudio() {
       const v = ada();
       if (v.enabled) {
         await v.speak(
-          checklist.score >= 95
-            ? "Captured. That frame is excellent. Your export options are below."
-            : "Captured. Review the frame, then export when you're happy.",
+          backdrop.creative
+            ? "Captured on the red. That's a strong colour portrait — remember no passport office will take this ground, so keep it for a portrait, not a document."
+            : checklist.score >= 95
+              ? "Captured. That frame is excellent. Your export options are below."
+              : "Captured. Review the frame, then export when you're happy.",
         );
       }
     } finally {
@@ -712,9 +716,9 @@ export default function PassportStudio() {
               <p className="mt-1 text-[0.75rem] text-ink-mute">{backdrop.note}</p>
               {backdrop.creative && (
                 <p className="mt-2 rounded-lg border border-ember/30 bg-ember/5 px-2.5 py-2 text-[0.6875rem] leading-relaxed text-ember">
-                  A red background is rejected by every passport authority in this studio. Use this for a
-                  colour portrait — a souvenir, a church directory, a family set. The shutter stays locked
-                  while it is selected, so you cannot export it as a passport photograph by accident.
+                  Shot on a plain, evenly lit red ground with no shadows on the face. You can photograph
+                  straight onto it — but no passport authority in this studio accepts red, so keep the
+                  result as a colour portrait rather than a document.
                 </p>
               )}
               <div className="mt-3 flex flex-wrap gap-2">

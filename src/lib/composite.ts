@@ -348,19 +348,41 @@ export function renderFrame({
     const cctx = cut?.getContext("2d") ?? null;
     if (cut && cctx) {
       cctx.clearRect(0, 0, w, h);
+
+      /*
+       * Soften the MATTE, then cut — never soften the cut.
+       *
+       * The old order put the blur filter on the destination-in draw itself,
+       * which does not feather the mask: it averages the subject with
+       * whatever sat behind it. On a white paper that left a grey halo of
+       * bedroom around the head — the opposite of "evenly lit, no shadows".
+       * Blurring the matte instead gives a clean, natural edge and keeps the
+       * paper beyond it perfectly flat.
+       */
+      const soft = borrow("matte", w, h);
+      const smctx = soft?.getContext("2d") ?? null;
+      let matte: CanvasImageSource | null = null;
+      if (soft && smctx) {
+        smctx.clearRect(0, 0, w, h);
+        smctx.imageSmoothingQuality = "high";
+        /*
+         * destination-in keeps the subject by the mask's ALPHA, so every mask
+         * producer must hand us a white subject on a transparent field. They
+         * used to hand us an opaque white-on-black bitmap instead, whose alpha
+         * is 255 everywhere — nothing was ever cut out.
+         */
+        smctx.drawImage(mask, msx, msy, msw, msh, 0, 0, w, h);
+        matte = soft;
+      }
+
       cctx.drawImage(scratch, 0, 0);
       cctx.globalCompositeOperation = "destination-in";
       cctx.imageSmoothingQuality = "high";
-      cctx.filter = "blur(1.5px)";
-      /*
-       * destination-in keeps the subject by the mask's ALPHA, so every mask
-       * producer must hand us a white subject on a transparent field. They
-       * used to hand us an opaque white-on-black bitmap instead, whose alpha
-       * is 255 everywhere — nothing was ever cut, and the room behind the
-       * subject survived into the photograph.
-       */
-      cctx.drawImage(mask, msx, msy, msw, msh, 0, 0, w, h);
-      cctx.filter = "none";
+      if (matte) {
+        cctx.filter = "blur(0.8px)";
+        cctx.drawImage(matte, 0, 0);
+        cctx.filter = "none";
+      }
       cctx.globalCompositeOperation = "source-over";
 
       // 3. backdrop
