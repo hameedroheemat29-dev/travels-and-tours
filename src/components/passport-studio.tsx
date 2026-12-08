@@ -66,6 +66,8 @@ export default function PassportStudio() {
   }, [face]);
 
   const backdropCompliant = useMemo(() => {
+    // A creative paper (Studio Red) is never compliant, whatever any spec says.
+    if (backdrop.creative) return false;
     if (backdrop.kind !== "solid") return false;
     const marked = backdrop.safeFor?.includes(spec.id) ?? false;
     if (!marked && spec.background === "offwhite" && backdrop.base.toLowerCase() === "#ffffff") return true;
@@ -240,6 +242,14 @@ export default function PassportStudio() {
   /* ---------------- capture at print resolution ---------------- */
   const capture = useCallback(async () => {
     if (!checklist.ready) {
+      // If the only thing standing between them and a frame is the paper, say
+      // that plainly. "Fix the red items" is unhelpful when the item is the
+      // background they deliberately chose.
+      if (backdrop.creative) {
+        setToast("Studio Red is a colour portrait paper — no passport authority accepts it, so the shutter stays locked. Pick white, grey, ivory or pale blue to take a passport frame.");
+        void ada().speak("Red won't be accepted on a passport. I can hold the shutter for a colour portrait, but not for a document.");
+        return;
+      }
       setToast("The shutter is locked — fix the red items in the checklist first.");
       void ada().speak("Not yet. Look at the red line in your checklist and fix that first.");
       return;
@@ -686,11 +696,27 @@ export default function PassportStudio() {
             <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-[0.8125rem] font-semibold">Backdrop</h3>
-                <span className={cn("text-[0.625rem] font-semibold uppercase tracking-[0.12em]", backdropCompliant ? "text-sage" : "text-brass-deep")}>
-                  {backdropCompliant ? `${spec.country} compliant` : `wants ${spec.backgroundLabel.toLowerCase()}`}
+                <span
+                  className={cn(
+                    "text-[0.625rem] font-semibold uppercase tracking-[0.12em]",
+                    backdrop.creative ? "text-ember" : backdropCompliant ? "text-sage" : "text-brass-deep",
+                  )}
+                >
+                  {backdrop.creative
+                    ? "not accepted by any authority"
+                    : backdropCompliant
+                      ? `${spec.country} compliant`
+                      : `wants ${spec.backgroundLabel.toLowerCase()}`}
                 </span>
               </div>
               <p className="mt-1 text-[0.75rem] text-ink-mute">{backdrop.note}</p>
+              {backdrop.creative && (
+                <p className="mt-2 rounded-lg border border-ember/30 bg-ember/5 px-2.5 py-2 text-[0.6875rem] leading-relaxed text-ember">
+                  A red background is rejected by every passport authority in this studio. Use this for a
+                  colour portrait — a souvenir, a church directory, a family set. The shutter stays locked
+                  while it is selected, so you cannot export it as a passport photograph by accident.
+                </p>
+              )}
               <div className="mt-3 flex flex-wrap gap-2">
                 {backdrops.filter((b) => b.group === "passport").map((b) => {
                   const ok = b.safeFor?.includes(spec.id) ?? false;
@@ -711,8 +737,18 @@ export default function PassportStudio() {
                             <path d="m2.5 6.2 2.2 2.2 4.8-4.8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                           </svg>
                         )}
+                        {b.creative && (
+                          <svg width="9" height="9" viewBox="0 0 12 12" fill="none" className="text-paper" aria-hidden="true">
+                            <path d="M6 2v4.2M6 9.4v.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                          </svg>
+                        )}
                       </span>
                       {b.name}
+                      {b.creative && (
+                        <span className="rounded-full bg-ember/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.08em] text-ember">
+                          creative
+                        </span>
+                      )}
                     </button>
                   );
                 })}

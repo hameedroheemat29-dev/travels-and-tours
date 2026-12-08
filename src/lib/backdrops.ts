@@ -27,6 +27,16 @@ export type Backdrop = {
   swatch: string;
   note: string;
   safeFor?: string[];
+  /**
+   * Offered in the passport space but NOT accepted by any authority.
+   *
+   * Some people want a coloured passport-style portrait — a souvenir, a
+   * church directory, a family set. Refusing to offer it just sends them
+   * somewhere that won't tell them the truth, so it is available and marked.
+   * The studio must keep warning: `safeFor` is empty, so no spec lists it as
+   * compliant, and the checklist blocks the shutter.
+   */
+  creative?: boolean;
   /** optional photographic plate used for editorial card surfaces */
   plate?: string;
 };
@@ -81,6 +91,16 @@ export const backdrops: Backdrop[] = [
     base: "#e3edf5",
     swatch: "#e3edf5",
     note: "Some visa authorities",
+  },
+  {
+    id: "studio-red",
+    name: "Studio Red",
+    group: "passport",
+    kind: "solid",
+    base: "#b0273a",
+    swatch: "#b0273a",
+    note: "Colour portrait only — no authority accepts red",
+    creative: true,
   },
 
   // ——— Shoot sets ———
