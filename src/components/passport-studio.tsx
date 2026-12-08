@@ -17,7 +17,6 @@ import { passportCues, passportImportCues } from "@/lib/cues";
 import StudioStage, { type StageGuide } from "./studio-stage";
 import AdaCoach from "./ada-coach";
 import EngineChip from "./engine-chip";
-import ChecklistPanel from "./checklist-panel";
 
 /**
  * Larger than the old 760. A passport head has to be judged against the grid,
@@ -320,7 +319,7 @@ export default function PassportStudio() {
       void saveCapture({
         id: `p-${Date.now()}`,
         mode: "passport",
-        label: `${spec.name} ${spec.name}`,
+        label: spec.name,
         dataUrl: thumb.toDataURL("image/jpeg", 0.8),
         createdAt: Date.now(),
         meta: {
@@ -514,7 +513,7 @@ export default function PassportStudio() {
         heightPx: dims.h,
         dpi: dims.dpi,
         artist: "Lumen Portrait Studio, Lagos",
-        description: `${spec.name} ${spec.name} photograph — ${spec.widthMM}×${spec.heightMM} mm`,
+        description: `${spec.name} photograph — ${spec.widthMM}×${spec.heightMM} mm`,
       });
       setToast(`Exported ${dims.w} × ${dims.h} px at ${dims.dpi} dpi.`);
     },
@@ -528,7 +527,7 @@ export default function PassportStudio() {
         setToast("Take a photograph first — the print sheet uses your captured frame.");
         return;
       }
-      downloadPrintSheet(hi, { w: spec.widthMM, h: spec.heightMM }, copies, `${spec.name} ${spec.name} · ${spec.widthMM}×${spec.heightMM} mm`);
+      downloadPrintSheet(hi, { w: spec.widthMM, h: spec.heightMM }, copies, `${spec.name} · ${spec.widthMM}×${spec.heightMM} mm`);
       setToast(`Print sheet ready — ${copies} copies at true size on 4×6 in.`);
     },
     [spec],
@@ -636,9 +635,21 @@ export default function PassportStudio() {
               frameRef={previewRef}
               videoRef={camera.videoRef}
               aspect={aspect}
-              label={`${spec.name} · ${spec.name}`}
+              /*
+               * One name, once. This read `${spec.name} · ${spec.name}` back when
+               * `name` held a country and a document separately; with one format
+               * it printed "Passport portrait · Passport portrait".
+               */
+              label={spec.name}
               sublabel={`${spec.widthMM} × ${spec.heightMM} mm`}
               overlay="passport"
+              /*
+               * The glass is the photograph, not a camera viewfinder. What the
+               * visitor is looking at *is* the file that gets downloaded — same
+               * crop, same aspect, same margins — so the stage should look like
+               * the print rather than a sensor feeding it.
+               */
+              framed
               guide={guide}
               flashKey={flashKey}
               face={face}
@@ -796,12 +807,6 @@ export default function PassportStudio() {
                 </button>
               )}
 
-              <div className="ml-auto flex items-center gap-2 pr-1 text-[0.6875rem] text-ink-mute">
-                <span className="hidden sm:inline">Compliance</span>
-                <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.625rem] font-semibold tabular-nums", checklist.ready ? "bg-sage/10 text-sage" : "bg-brass/10 text-brass-deep")}>
-                  {checklist.score}/100
-                </span>
-              </div>
             </div>
 
             {/*
@@ -859,6 +864,25 @@ export default function PassportStudio() {
               terrible coaching — it doubles the height of the sidebar while
               someone is trying to read one instruction and hold a posture.
             */}
+            {/*
+              One line where the compliance panel used to be.
+
+              The panel listed seven measurements, a score and a progress count —
+              a dashboard beside someone holding a posture. Most of it restated
+              what the shutter already says by locking. What survives is the
+              single thing the visitor cannot infer from a locked button: why.
+            */}
+            {hasFeed && !checklist.ready && (() => {
+              const blocked = checklist.checks.find((c) => c.state === "fail");
+              if (!blocked) return null;
+              return (
+                <p className="rounded-2xl border border-line bg-paper px-3.5 py-3 text-[0.75rem] leading-relaxed text-ink-mute shadow-soft">
+                  <span className="font-semibold text-ink">Shutter locked.</span>{" "}
+                  {blocked.fix}
+                </p>
+              );
+            })()}
+
             <AdaCoach
               cues={cues}
               statusLine={statusLine}
@@ -866,8 +890,6 @@ export default function PassportStudio() {
               compact
               onEnabledChange={(on) => postureVoice.current?.setMuted(!on)}
             />
-
-            <ChecklistPanel checklist={checklist} />
 
             <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">
               <div className="flex items-center justify-between gap-2">
@@ -883,7 +905,7 @@ export default function PassportStudio() {
                 <>
                   <div className="mt-3 overflow-hidden rounded-xl border border-line bg-bone">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={captured.dataUrl} alt={`Captured ${spec.name} ${spec.name} photograph`} className="mx-auto block h-auto max-h-[340px] w-auto" />
+                    <img src={captured.dataUrl} alt={`Captured ${spec.name} photograph`} className="mx-auto block h-auto max-h-[340px] w-auto" />
                   </div>
 
                   <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
