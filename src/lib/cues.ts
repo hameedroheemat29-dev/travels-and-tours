@@ -48,6 +48,11 @@ export const passportCues: Cue[] = [
     note: "Even light across both cheeks is the single biggest quality factor.",
   },
   {
+    id: "background",
+    line: "Check the background behind you. The set you picked is already in the frame — I'll cut you out of whatever room you're standing in.",
+    note: "Pure white for Nigeria, grey or cream for the UK. The swatches are on the viewfinder.",
+  },
+  {
     id: "hold",
     line: "Hold that. Perfect. When the checklist turns green, tap the shutter.",
     note: "The shutter only unlocks when the measurements pass.",

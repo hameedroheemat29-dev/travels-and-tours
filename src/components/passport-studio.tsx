@@ -15,6 +15,7 @@ import { useCamera } from "@/lib/use-camera";
 import { ada } from "@/lib/voice";
 import { saveCapture } from "@/lib/print";
 import { passportCues, passportImportCues } from "@/lib/cues";
+import { backdropCss } from "@/lib/paint";
 import StudioStage, { type StageGuide } from "./studio-stage";
 import AdaCoach from "./ada-coach";
 import EngineChip from "./engine-chip";
@@ -386,6 +387,21 @@ export default function PassportStudio() {
   // A live sitting and an imported file are different sessions. Using the
   // posture script for an import is how Ada ended up telling someone to stand
   // an arm's length from a camera when they were holding a photograph.
+  /*
+   * Only authority-safe papers belong in a passport picker: white, off-white,
+   * light grey, cream. A red or a studio drape here would produce a
+   * photograph that is rejected at the counter, which is worse than not
+   * offering it. The photoshoot keeps the twenty painted sets.
+   */
+  const passportPapers = useMemo(() => backdrops.filter((b) => b.group === "passport"), []);
+  const stageBackdrops = useMemo(
+    () => passportPapers.map((b) => ({ id: b.id, name: b.name, swatch: b.base })),
+    [passportPapers],
+  );
+  // The stage wears the chosen paper while the lens is closed, so the room
+  // looks like a studio instead of a dead panel.
+  const stageBackdropPaint = useMemo(() => backdropCss(backdrop), [backdrop]);
+
   const cues = uploaded ? passportImportCues : passportCues;
 
   /** Guide fractions measured from the top of the frame. */
@@ -511,6 +527,12 @@ export default function PassportStudio() {
               mirror={mirror}
               qualityLabel={`${spec.pxW} × ${spec.pxH} px`}
               lowResHint={camera.status === "live" && !camera.sharp}
+              backdropBackground={stageBackdropPaint}
+              backdrops={{
+                items: stageBackdrops,
+                activeId: backdropId,
+                onPick: setBackdropId,
+              }}
               statusChip={{
                 label: uploaded
                   ? "Imported photo"

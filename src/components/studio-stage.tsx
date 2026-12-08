@@ -58,6 +58,13 @@ type Props = {
     activeId: string;
     onPick: (id: string) => void;
   };
+  /**
+   * The backdrop currently chosen, as a CSS paint. Shown in the viewfinder
+   * while the lens is closed so the passport space looks like a studio that
+   * has walls and paper — not a dark rectangle. It is also the honest preview:
+   * this is the real colour the export will use.
+   */
+  backdropBackground?: string;
 };
 
 const SPEEDS = ["1/125", "1/160", "f 2.8", "ISO 200"];
@@ -86,6 +93,7 @@ export default function StudioStage({
   onSystemCamera,
   onImport,
   backdrops,
+  backdropBackground,
   lowResHint,
 }: Props) {
   const [flash, setFlash] = useState(false);
@@ -100,12 +108,22 @@ export default function StudioStage({
 
   const requesting = status === "requesting";
   const denied = status === "denied";
+  // Passport papers are white, ivory, grey and pale blue — all light. Copy
+  // written in bone on a white sweep is unreadable, so the idle state inverts
+  // when a backdrop is painting the glass.
+  const onBright = !!backdropBackground && !hasFeed;
 
   return (
     <div className={cn("relative", className)}>
       <div
         className="relative overflow-hidden rounded-[20px] border border-line/80 bg-ink shadow-lift"
-        style={{ aspectRatio: `${aspect}` }}
+        style={{
+          aspectRatio: `${aspect}`,
+          // The chosen set paints the whole viewfinder even before a frame
+          // exists, so the passport space reads as a lit studio wall rather
+          // than a dead black panel.
+          ...(backdropBackground && !hasFeed ? { background: backdropBackground } : {}),
+        }}
       >
         {/*
           The camera's decoded output. Hidden from sight but not display:none —
@@ -139,9 +157,17 @@ export default function StudioStage({
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-8 text-center">
             <div className="relative">
               {!denied && (
-                <span className="absolute inset-0 animate-pulse-ring rounded-full bg-bone/10" aria-hidden="true" />
+                <span
+                  className={cn("absolute inset-0 animate-pulse-ring rounded-full", onBright ? "bg-ink/10" : "bg-bone/10")}
+                  aria-hidden="true"
+                />
               )}
-              <span className="relative grid h-16 w-16 place-items-center rounded-full border border-bone/25 bg-ink/40 text-bone backdrop-blur">
+              <span
+                className={cn(
+                  "relative grid h-16 w-16 place-items-center rounded-full border backdrop-blur",
+                  onBright ? "border-ink/15 bg-paper/70 text-ink" : "border-bone/25 bg-ink/40 text-bone",
+                )}
+              >
                 {denied ? (
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <path d="m4 4 16 16M4 8.5h2.6L8.2 6h7.6l1.6 2.5H20v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -155,7 +181,7 @@ export default function StudioStage({
               </span>
             </div>
             <div className="max-w-[24rem]">
-              <p className="font-display text-[1.35rem] leading-tight text-bone">
+              <p className={cn("font-display text-[1.35rem] leading-tight", onBright ? "text-ink" : "text-bone")}>
                 {blockedByFrame
                   ? "The camera is blocked here"
                   : denied
@@ -164,7 +190,7 @@ export default function StudioStage({
                       ? "Opening the lens"
                       : "The lens is closed"}
               </p>
-              <p className="mt-2 text-[0.8125rem] leading-relaxed text-bone/70">
+              <p className={cn("mt-2 text-[0.8125rem] leading-relaxed", onBright ? "text-ink/70" : "text-bone/70")}>
                 {error ??
                   (requesting
                     ? "Spotlights on. This takes a second."
@@ -193,7 +219,10 @@ export default function StudioStage({
               type="button"
               onClick={() => void onEnable()}
               disabled={requesting}
-              className="focus-ring group inline-flex items-center gap-2 rounded-full bg-bone px-5 py-2.5 text-[0.8125rem] font-semibold text-ink transition-colors hover:bg-paper disabled:opacity-60"
+              className={cn(
+                "focus-ring group inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[0.8125rem] font-semibold transition-colors disabled:opacity-60",
+                onBright ? "bg-ink text-bone hover:bg-ink-soft" : "bg-bone text-ink hover:bg-paper",
+              )}
             >
               {requesting ? "Requesting…" : blockedByFrame ? "Try the lens anyway" : denied ? "Try again" : "Turn the camera on"}
               <svg width="13" height="13" viewBox="0 0 14 14" fill="none" className="transition-transform group-hover:translate-x-0.5">
@@ -383,11 +412,12 @@ export default function StudioStage({
         </div>
 
         {/* in-stage backdrop strip — the set is part of the sitting, so it
-            lives on the glass rather than three scrolls below it */}
+            lives on the glass rather than three scrolls below it. A scrim
+            keeps it readable over a white sweep. */}
         {backdrops && backdrops.items.length > 0 && (
           <div className="absolute inset-x-0 bottom-0 p-3">
             <div className="flex items-end gap-2">
-              <span className="shrink-0 rounded-full bg-ink/55 px-2.5 py-1.5 text-[0.5625rem] font-semibold uppercase tracking-[0.14em] text-bone backdrop-blur-sm">
+              <span className="shrink-0 rounded-full bg-ink/70 px-2.5 py-1.5 text-[0.5625rem] font-semibold uppercase tracking-[0.14em] text-bone backdrop-blur-sm">
                 Set
               </span>
               <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -401,8 +431,11 @@ export default function StudioStage({
                       aria-pressed={on}
                       title={b.name}
                       className={cn(
-                        "focus-ring relative h-9 w-9 shrink-0 overflow-hidden rounded-full border transition-transform",
-                        on ? "scale-110 border-bone ring-2 ring-brass" : "border-bone/35 hover:border-bone/70",
+                        // Passport papers are white and ivory: a bone ring on a
+                        // white sweep disappears. Ink keeps every chip legible,
+                        // and a dark halo separates them from the wall.
+                        "focus-ring relative h-9 w-9 shrink-0 overflow-hidden rounded-full border shadow-[0_0_0_1.5px_rgba(23,19,16,0.35)] transition-transform",
+                        on ? "scale-110 border-ink ring-2 ring-brass" : "border-ink/30 hover:border-ink/60",
                       )}
                     >
                       <span className="absolute inset-0" style={{ background: b.swatch }} aria-hidden="true" />
