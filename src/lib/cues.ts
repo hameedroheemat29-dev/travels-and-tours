@@ -49,13 +49,13 @@ export const passportCues: Cue[] = [
   },
   {
     id: "background",
-    line: "Check the background behind you. The set you picked is already in the frame — I'll cut you out of whatever room you're standing in.",
-    note: "Pure white for Nigeria, grey or cream for the UK. The swatches are on the viewfinder.",
+    line: "Now the wall behind you. Stand close to it, against something plain, with nothing bright or busy in the frame.",
+    note: "The studio paints nothing — the camera shows the real room, so the room has to be right.",
   },
   {
     id: "hold",
-    line: "Hold that. Perfect. When the checklist turns green, tap the shutter.",
-    note: "The shutter only unlocks when the measurements pass.",
+    line: "Good. Hold that posture and stay still — when the checklist goes green I'll take the photograph myself.",
+    note: "You can always take it yourself with the shutter button.",
   },
 ];
 
@@ -114,8 +114,8 @@ export const passportImportCues: Cue[] = [
   },
   {
     id: "import-background",
-    line: "Now pick the background your passport needs. Pure white for Nigeria, and I'll cut you out of whatever is behind you.",
-    note: "The cut-out keeps your hair and shoulders natural. Check the edges at 100% before you export.",
+    line: "One thing I can't fix in a photograph: the background. Whatever is behind you in the file is what the passport office will see.",
+    note: "The studio doesn't paint a background over an imported photo — plain and evenly lit is what the authority wants.",
   },
   {
     id: "import-expression",

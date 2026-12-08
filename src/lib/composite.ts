@@ -254,7 +254,8 @@ export type RenderArgs = {
   w: number;
   h: number;
   video: HTMLVideoElement | HTMLCanvasElement;
-  backdrop: Backdrop;
+  /** null renders the camera alone — no painted ground, no cut-out */
+  backdrop: Backdrop | null;
   mask: HTMLCanvasElement | null;
   face: FaceBox | null;
   framing: Framing;
@@ -336,7 +337,7 @@ export function renderFrame({
   sctx.drawImage(video, g.sx, g.sy, g.sw, g.sh, 0, 0, w, h);
 
   // 2. cut the subject out with the segmentation mask
-  if (mask && !showRaw) {
+  if (mask && backdrop && !showRaw) {
     // the mask covers the *whole* video frame, so mirror the crop maths of g
     const mw = mask.width, mh = mask.height;
     const msx = (g.sx / vw) * mw;
@@ -386,9 +387,11 @@ export function renderFrame({
       cctx.globalCompositeOperation = "source-over";
 
       // 3. backdrop
-      if (plain) flatFill(ctx, w, h, backdrop.base);
-      else paintBackdrop(ctx, w, h, backdrop);
-      if (separation && !plain) {
+      if (backdrop) {
+        if (plain) flatFill(ctx, w, h, backdrop.base);
+        else paintBackdrop(ctx, w, h, backdrop);
+      }
+      if (separation && !plain && backdrop) {
         const sep = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.18, w * 0.5, h * 0.5, w * 0.9);
         sep.addColorStop(0, "rgba(0,0,0,0)");
         sep.addColorStop(1, "rgba(0,0,0,0.16)");
@@ -424,13 +427,15 @@ export function renderFrame({
         ctx.drawImage(cut, 0, 0);
       }
     } else {
-      if (plain) flatFill(ctx, w, h, backdrop.base);
-      else paintBackdrop(ctx, w, h, backdrop);
+      if (backdrop) {
+        if (plain) flatFill(ctx, w, h, backdrop.base);
+        else paintBackdrop(ctx, w, h, backdrop);
+      }
       ctx.drawImage(scratch, 0, 0);
     }
   } else if (showRaw) {
     ctx.drawImage(scratch, 0, 0);
-  } else if (plain) {
+  } else if (plain && backdrop) {
     /*
      * A passport frame with no cut-out yet used to be composited as "camera at
      * 55% over the set" — a deliberate warm-up preview that is fine on a
@@ -444,6 +449,9 @@ export function renderFrame({
     ctx.globalAlpha = 0.2;
     ctx.drawImage(scratch, 0, 0);
     ctx.globalAlpha = 1;
+  } else if (!backdrop) {
+    // No backdrop at all: the clean camera. This is the passport path now.
+    ctx.drawImage(scratch, 0, 0);
   } else {
     // masker not ready yet — show the camera over the set so the user
     // isn't staring at a frozen image while the model warms up
