@@ -866,10 +866,11 @@ export default function PassportStudio() {
               </div>
               <p className="mt-3 text-[0.6875rem] leading-relaxed text-ink-mute">
                 {spec.country} accepts a head between {Math.round(spec.headMin * 100)}–{Math.round(spec.headMax * 100)}% of
-                the frame, eyes at {Math.round(spec.eyeFromBottom * 100)}% from the bottom. This studio frames the middle of
-                that band ({Math.round(framingFor(spec).headFraction * 100)}%), because the head size is what decides how much
-                of your chest fits underneath — a bigger head means a tighter crop, and the frame stops at the collarbone.
-                Auto-frame reads your face and solves it; the sliders are there if you want to override it.
+                the frame, eyes at {Math.round(spec.eyeFromBottom * 100)}% from the bottom. This studio frames
+                near the larger end ({Math.round(framingFor(spec).headFraction * 100)}%), because the head size is what
+                decides how much of your chest fits underneath — a bigger head means a tighter crop, and at the top of
+                the band the frame stops at the collarbone. Auto-frame reads your face and solves it; the sliders are
+                there if you want to override it.
               </p>
             </div>
 
