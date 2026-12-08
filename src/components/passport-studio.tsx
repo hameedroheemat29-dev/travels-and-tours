@@ -14,7 +14,7 @@ import { passportSpecs, bgSwatch } from "@/lib/studio";
 import { useCamera } from "@/lib/use-camera";
 import { ada } from "@/lib/voice";
 import { saveCapture } from "@/lib/print";
-import { passportCues, importCues } from "@/lib/cues";
+import { passportCues, passportImportCues } from "@/lib/cues";
 import StudioStage, { type StageGuide } from "./studio-stage";
 import AdaCoach from "./ada-coach";
 import EngineChip from "./engine-chip";
@@ -95,6 +95,31 @@ export default function PassportStudio() {
     };
   }, [bootEngines]);
 
+  /**
+   * The mask that should cut this frame out.
+   *
+   * Preview and capture MUST agree here. They did not: the preview fell back
+   * to a local chroma key when the segmentation model wasn't ready, while the
+   * capture passed a bare `null` — and renderFrame treats a missing mask as
+   * "model still warming up", painting the raw room at 55% over the backdrop.
+   * That is precisely the grey room behind a white passport: the shutter
+   * produced a different picture from the one on the glass.
+   *
+   * A passport photograph with the room in it is not a passport photograph,
+   * so capture now goes through the same fallback instead of trusting a
+   * model that may not have finished loading.
+   */
+  const resolveMask = useCallback(
+    (source: HTMLCanvasElement | HTMLVideoElement): HTMLCanvasElement | null => {
+      const seg = maskerRef.current?.ready ? maskerRef.current.mask : null;
+      if (seg) return seg;
+      const m = chromaKeyMask(source);
+      if (m) fallbackMaskRef.current = m;
+      return m;
+    },
+    [],
+  );
+
   /* ---------------- live render loop ---------------- */
   const draw = useCallback(async () => {
     const video = camera.videoRef.current;
@@ -108,16 +133,18 @@ export default function PassportStudio() {
     if (snap) setFace(snap);
     await maskerRef.current?.tick(source);
 
+    // Local chroma key when the model hasn't loaded yet, so the studio still
+    // replaces the real room behind the subject. Recomputed at most every
+    // 700ms — a per-frame key is far too expensive at 30fps.
     let mask = maskerRef.current?.ready ? maskerRef.current.mask : null;
-    // If the segmentation model isn't available, key the backdrop out locally
-    // so the studio still replaces the real room behind the subject.
     if (!mask && source) {
       const now = performance.now();
       if (now - fallbackAt.current > 700) {
         fallbackAt.current = now;
-        fallbackMaskRef.current = chromaKeyMask(source);
+        mask = resolveMask(source);
+      } else {
+        mask = fallbackMaskRef.current;
       }
-      mask = fallbackMaskRef.current;
     }
     const faceBox = trackerRef.current?.ready ? (snap?.face ?? faceRef.current?.face ?? null) : null;
 
@@ -143,6 +170,8 @@ export default function PassportStudio() {
         // passport photograph that has been brightened is no longer a
         // passport photograph.
         grade: "camera",
+        // Flat, vignette-free backdrop: the authority measures this colour.
+        plain: true,
       });
     }
 
@@ -152,7 +181,7 @@ export default function PassportStudio() {
       const a = analyseFrame(out, faceBox, mask);
       setLuma(a.luma);
     }
-  }, [aspect, backdrop, camera.videoRef, framing, showBg, uploaded]);
+  }, [aspect, backdrop, camera.videoRef, framing, resolveMask, showBg, uploaded]);
 
   useEffect(() => {
     if (!hasFeed) return;
@@ -190,8 +219,14 @@ export default function PassportStudio() {
       postureVoice.current?.reset();
       return;
     }
-    postureVoice.current?.observe(checklist.checks, { active: hasFeed });
-  }, [hasFeed, checklist]);
+    /*
+     * Posture coaching only applies to a person in front of the lens. On an
+     * import the "fix" lines are unfollowable — telling someone to lift their
+     * chin at a photograph — so she stays quiet and the checklist does the
+     * talking instead.
+     */
+    postureVoice.current?.observe(checklist.checks, { active: hasFeed && !uploaded });
+  }, [hasFeed, checklist, uploaded]);
 
   const statusLine = useMemo(() => {
     if (!hasFeed) return "";
@@ -227,9 +262,12 @@ export default function PassportStudio() {
           h: hi.height,
           video: source,
           backdrop,
-          mask: maskerRef.current?.ready ? maskerRef.current.mask : null,
+          // Same mask as the preview — never a bare null, or the room comes
+          // back over the white.
+          mask: resolveMask(source),
           face: face?.face ?? null,
           framing,
+          plain: true,
         });
       }
       const dataUrl = hi.toDataURL("image/jpeg", 0.95);
@@ -265,7 +303,7 @@ export default function PassportStudio() {
     } finally {
       setBusy(false);
     }
-  }, [aspect, backdrop, camera.videoRef, checklist, face, framing, spec, uploaded]);
+  }, [aspect, backdrop, camera.videoRef, checklist, face, framing, resolveMask, spec, uploaded]);
 
   /* ---------------- import ---------------- */
   const onImport = useCallback(async (file: File) => {
@@ -302,8 +340,8 @@ export default function PassportStudio() {
     setUploaded(c);
     setFace(null);
     setCaptured(null);
-    setToast("Imported. Seat your head on the grid with the zoom and nudge controls.");
-    void ada().speak("Got it. Use the zoom and nudge controls to seat your head on the gold grid.");
+    setToast("Working from your photo now. Seat your head on the grid with zoom and nudge — the camera is not being used.");
+    void ada().speak("Got it. I'll work from your photograph rather than the camera. Use the zoom and nudge to seat your head on the gold grid.");
   }, []);
 
   /* ---------------- exports ---------------- */
@@ -345,7 +383,10 @@ export default function PassportStudio() {
     [spec],
   );
 
-  const cues = uploaded ? importCues : passportCues;
+  // A live sitting and an imported file are different sessions. Using the
+  // posture script for an import is how Ada ended up telling someone to stand
+  // an arm's length from a camera when they were holding a photograph.
+  const cues = uploaded ? passportImportCues : passportCues;
 
   /** Guide fractions measured from the top of the frame. */
   const guide: StageGuide = useMemo(() => {
@@ -471,8 +512,14 @@ export default function PassportStudio() {
               qualityLabel={`${spec.pxW} × ${spec.pxH} px`}
               lowResHint={camera.status === "live" && !camera.sharp}
               statusChip={{
-                label: showBg === "raw" ? "Raw camera" : engine.mask === "ready" ? "Backdrop live" : "Mask loading",
-                tone: showBg === "raw" ? "off" : engine.mask === "ready" ? "live" : "loading",
+                label: uploaded
+                  ? "Imported photo"
+                  : showBg === "raw"
+                    ? "Raw camera"
+                    : engine.mask === "ready"
+                      ? "Backdrop live"
+                      : "Mask loading",
+                tone: uploaded ? "live" : showBg === "raw" ? "off" : engine.mask === "ready" ? "live" : "loading",
               }}
             />
 
@@ -519,13 +566,46 @@ export default function PassportStudio() {
                 {mirror ? "Mirrored" : "True view"}
               </button>
 
-              {camera.hasMultiple && (
+              {camera.hasMultiple && !uploaded && (
                 <button
                   type="button"
                   onClick={() => void camera.switchCamera()}
                   className="focus-ring inline-flex items-center gap-2 rounded-full border border-line px-3.5 py-2.5 text-[0.75rem] font-medium text-ink transition-colors hover:border-brass hover:text-brass-deep"
                 >
                   Switch lens
+                </button>
+              )}
+
+              {/*
+                Which session am I in? The studio switches between a live
+                sitting and a photograph on a file, and the two want different
+                controls — mirroring and lens switching mean nothing to a
+                JPEG. Saying it plainly here saves the visitor wondering
+                whether the import was noticed at all.
+              */}
+              {uploaded ? (
+                <span className="inline-flex items-center gap-2 rounded-full border border-sage/40 bg-sage/10 px-3 py-2 text-[0.75rem] font-medium text-sage">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M2 4.5h4l1.2-1.6h5.6a1 1 0 0 1 1 1V11a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+                  </svg>
+                  Working from your photo
+                </span>
+              ) : (
+                camera.status === "live" && (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-2 text-[0.75rem] font-medium text-ink-mute">
+                    <span className="h-1.5 w-1.5 rounded-full bg-ember" aria-hidden="true" />
+                    Live camera
+                  </span>
+                )
+              )}
+
+              {uploaded && (
+                <button
+                  type="button"
+                  onClick={() => setUploaded(null)}
+                  className="focus-ring inline-flex items-center gap-2 rounded-full border border-line px-3.5 py-2.5 text-[0.75rem] font-medium text-ink transition-colors hover:border-brass hover:text-brass-deep"
+                >
+                  Use the camera instead
                 </button>
               )}
 

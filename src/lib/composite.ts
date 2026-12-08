@@ -225,6 +225,19 @@ export function computeGeometry(
   };
 }
 
+/**
+ * A truly flat colour field.
+ *
+ * paintBackdrop() gives a set a mood — a gradient falloff, a paper texture, a
+ * vignette. That is exactly right for a portrait and exactly wrong for a
+ * passport: the authority measures the background, and an uneven white is a
+ * rejection. Solid backdrops therefore paint as one fill when `plain` is set.
+ */
+function flatFill(ctx: CanvasRenderingContext2D, w: number, h: number, colour: string) {
+  ctx.fillStyle = colour;
+  ctx.fillRect(0, 0, w, h);
+}
+
 function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -263,6 +276,15 @@ export type RenderArgs = {
   separation?: boolean;
   /** when set, the subject is placed as a framed card instead of filling the frame */
   card?: { inset: number } | null;
+  /**
+   * Passport mode: the backdrop must be a *flat, true* colour, not a studio
+   * set with a mood. No vignette, no separation falloff, no plate texture —
+   * authorities reject photographs where the white is uneven, and a radial
+   * darkening around the subject makes the corners grey. Also holds the frame
+   * still while the cut-out is still forming, so the shutter can never catch
+   * a room behind a white sweep.
+   */
+  plain?: boolean;
 };
 
 /**
@@ -298,6 +320,7 @@ function borrow(role: string, w: number, h: number): HTMLCanvasElement | null {
 
 export function renderFrame({
   ctx, w, h, video, backdrop, mask, face, framing, showRaw, grade = "none", separation = true, card = null,
+  plain = false,
 }: RenderArgs) {
   const vw = video instanceof HTMLVideoElement ? video.videoWidth || 1280 : video.width;
   const vh = video instanceof HTMLVideoElement ? video.videoHeight || 720 : video.height;
@@ -329,13 +352,21 @@ export function renderFrame({
       cctx.globalCompositeOperation = "destination-in";
       cctx.imageSmoothingQuality = "high";
       cctx.filter = "blur(1.5px)";
+      /*
+       * destination-in keeps the subject by the mask's ALPHA, so every mask
+       * producer must hand us a white subject on a transparent field. They
+       * used to hand us an opaque white-on-black bitmap instead, whose alpha
+       * is 255 everywhere — nothing was ever cut, and the room behind the
+       * subject survived into the photograph.
+       */
       cctx.drawImage(mask, msx, msy, msw, msh, 0, 0, w, h);
       cctx.filter = "none";
       cctx.globalCompositeOperation = "source-over";
 
       // 3. backdrop
-      paintBackdrop(ctx, w, h, backdrop);
-      if (separation) {
+      if (plain) flatFill(ctx, w, h, backdrop.base);
+      else paintBackdrop(ctx, w, h, backdrop);
+      if (separation && !plain) {
         const sep = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.18, w * 0.5, h * 0.5, w * 0.9);
         sep.addColorStop(0, "rgba(0,0,0,0)");
         sep.addColorStop(1, "rgba(0,0,0,0.16)");
@@ -371,11 +402,26 @@ export function renderFrame({
         ctx.drawImage(cut, 0, 0);
       }
     } else {
-      paintBackdrop(ctx, w, h, backdrop);
+      if (plain) flatFill(ctx, w, h, backdrop.base);
+      else paintBackdrop(ctx, w, h, backdrop);
       ctx.drawImage(scratch, 0, 0);
     }
   } else if (showRaw) {
     ctx.drawImage(scratch, 0, 0);
+  } else if (plain) {
+    /*
+     * A passport frame with no cut-out yet used to be composited as "camera at
+     * 55% over the set" — a deliberate warm-up preview that is fine on a
+     * photoshoot and unacceptable in a passport booth, because it prints the
+     * room behind a white sweep. Hold the frame still instead: show the flat
+     * backdrop with the subject faintly over it. The shutter stays locked on
+     * the background check until a real mask arrives, so nothing untrue can be
+     * exported.
+     */
+    flatFill(ctx, w, h, backdrop.base);
+    ctx.globalAlpha = 0.2;
+    ctx.drawImage(scratch, 0, 0);
+    ctx.globalAlpha = 1;
   } else {
     // masker not ready yet — show the camera over the set so the user
     // isn't staring at a frozen image while the model warms up
