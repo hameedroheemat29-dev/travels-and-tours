@@ -135,14 +135,17 @@ export default function StudioStage({
           /*
            * As large as the viewport allows, in both directions.
            *
-           * The frame carries head, neck and shoulders now, so it wants height
-           * — a short stage puts the shoulders below the fold of the
-           * viewfinder even though they are in the file. 94svh with an
-           * 1100px ceiling takes the full column on a laptop and does not
-           * overflow on a short window; the width follows from the aspect
-           * ratio, so it grows in both directions at once.
+           * The frame carries head, neck and shoulders, so it wants height — a
+           * short stage puts the shoulders below the fold of the viewfinder
+           * even though they are in the file. The width follows from the aspect
+           * ratio, so a taller cap makes the frame wider at the same time.
+           *
+           * 96svh is about as tall as a stage can be and still leave the shutter
+           * on screen; the 1240px ceiling stops it becoming absurd on a very
+           * large display. `min()` means the smaller of the two always wins, so
+           * a short laptop window is still height-limited and never overflows.
            */
-          maxWidth: `calc(min(94svh, 1100px) * ${aspect})`,
+          maxWidth: `calc(min(96svh, 1240px) * ${aspect})`,
         }}
       >
         {/*
