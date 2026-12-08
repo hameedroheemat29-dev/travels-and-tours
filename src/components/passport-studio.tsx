@@ -4,48 +4,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { downloadSingle, downloadPrintSheet, sheetCapacity } from "@/lib/print";
 import { useToast } from "@/lib/use-toast";
-import { backdrops, backdropsById } from "@/lib/backdrops";
 import { cn } from "@/lib/classes";
 import { evaluateChecklist } from "@/lib/checklist";
 import { PostureVoice } from "@/lib/posture-voice";
 import { defaultFraming, renderFrame, type Framing } from "@/lib/composite";
-import { analyseFrame, FaceTracker, Masker, chromaKeyMask, type FaceSnapshot, type LumaStats } from "@/lib/vision";
-import { passportSpecs, bgSwatch } from "@/lib/studio";
+import { analyseFrame, FaceTracker, type FaceSnapshot, type LumaStats } from "@/lib/vision";
+import { passportSpecs } from "@/lib/studio";
 import { useCamera } from "@/lib/use-camera";
 import { ada } from "@/lib/voice";
 import { saveCapture } from "@/lib/print";
 import { passportCues, passportImportCues } from "@/lib/cues";
-import { backdropCss } from "@/lib/paint";
 import StudioStage, { type StageGuide } from "./studio-stage";
 import AdaCoach from "./ada-coach";
 import EngineChip from "./engine-chip";
 import ChecklistPanel from "./checklist-panel";
 
-const PREVIEW_WIDTH = 760;
+/**
+ * Larger than the old 760. A passport head has to be judged against the grid,
+ * and judging it in a small window is how people end up with a frame that
+ * fails the checklist after they have already stood up.
+ */
+const PREVIEW_WIDTH = 1080;
 
 export default function PassportStudio() {
   const camera = useCamera();
   const [specId, setSpecId] = useState("ng");
-  const [backdropId, setBackdropId] = useState("pure-white");
   const [framing, setFraming] = useState<Framing>({ ...defaultFraming, headFraction: 0.59 });
   const [face, setFace] = useState<FaceSnapshot | null>(null);
   const [luma, setLuma] = useState<LumaStats | null>(null);
-  const [showBg, setShowBg] = useState<"clean" | "raw">("clean");
   const [flashKey, setFlashKey] = useState(0);
   const [captured, setCaptured] = useState<{ dataUrl: string; at: number } | null>(null);
   const [uploaded, setUploaded] = useState<HTMLCanvasElement | null>(null);
   const [busy, setBusy] = useState(false);
   const { message: toast, show: setToast, clear: clearToast } = useToast();
-  const [engine, setEngine] = useState<{ fd: "loading" | "ready" | "failed"; mask: "loading" | "ready" | "failed" }>({
-    fd: "loading",
-    mask: "loading",
-  });
+  /**
+   * Only the face engine now. The passport space shows the camera exactly as
+   * it sees you — no segmentation, no cut-out, no painted paper. That also
+   * retires a whole model that could fail to load, which is one less engine
+   * standing between a visitor and a photograph.
+   */
+  const [engine, setEngine] = useState<{ fd: "loading" | "ready" | "failed" }>({ fd: "loading" });
   const [mirror, setMirror] = useState(true);
 
   const trackerRef = useRef<FaceTracker | null>(null);
   const postureVoice = useRef<PostureVoice | null>(null);
   if (!postureVoice.current) postureVoice.current = new PostureVoice();
-  const maskerRef = useRef<Masker | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const analyseAt = useRef(0);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
@@ -53,11 +56,30 @@ export default function PassportStudio() {
   const snapRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const faceRef = useRef<FaceSnapshot | null>(null);
-  const fallbackMaskRef = useRef<HTMLCanvasElement | null>(null);
-  const fallbackAt = useRef(0);
+  /**
+   * Auto-shoot. When the checklist has been green and steady for long enough,
+   * the studio takes the frame itself.
+   *
+   * The arming delay matters: a face that flashes through the correct position
+   * on its way somewhere else must not trigger a photograph. `goodSince` is
+   * reset by any frame that drops out of compliance, so this counts a held
+   * posture, not a lucky sample.
+   */
+  const [autoShoot, setAutoShoot] = useState(true);
+  const goodSince = useRef<number | null>(null);
+  const autoFired = useRef(false);
+  /** when the studio last fired itself — guards against a flicker re-arming */
+  const lastAutoAt = useRef(0);
+  const postureAnnounced = useRef(false);
+  /** seconds left before the studio fires, or null when it is not about to */
+  const [countdown, setCountdown] = useState<number | null>(null);
+  /**
+   * Ada's confirmation is a moment, not a state: she says it once when the
+   * posture comes good. The words stay on the stage while it holds.
+   */
+  const [postureGood, setPostureGood] = useState(false);
 
   const spec = useMemo(() => passportSpecs.find((s) => s.id === specId) ?? passportSpecs[0], [specId]);
-  const backdrop = backdropsById[backdropId] ?? backdrops[0];
   const aspect = spec.widthMM / spec.heightMM;
   const hasFeed = camera.status === "live" || !!uploaded;
 
@@ -65,65 +87,30 @@ export default function PassportStudio() {
     faceRef.current = face;
   }, [face]);
 
-  const backdropCompliant = useMemo(() => {
-    // A creative paper (Studio Red) is never compliant, whatever any spec says.
-    if (backdrop.creative) return false;
-    if (backdrop.kind !== "solid") return false;
-    const marked = backdrop.safeFor?.includes(spec.id) ?? false;
-    if (!marked && spec.background === "offwhite" && backdrop.base.toLowerCase() === "#ffffff") return true;
-    return marked;
-  }, [backdrop, spec]);
-
   /* ---------------- engine boot ---------------- */
-  const bootEngines = useCallback((only?: "fd" | "mask") => {
-    if (only !== "mask") {
-      const tracker = trackerRef.current ?? new FaceTracker();
-      trackerRef.current = tracker;
-      setEngine((e) => ({ ...e, fd: "loading" }));
-      tracker.init().then(() => setEngine((e) => ({ ...e, fd: tracker.ready ? "ready" : "failed" })));
-    }
-    if (only !== "fd") {
-      const masker = maskerRef.current ?? new Masker();
-      maskerRef.current = masker;
-      setEngine((e) => ({ ...e, mask: "loading" }));
-      masker.init().then(() => setEngine((e) => ({ ...e, mask: masker.ready ? "ready" : "failed" })));
-    }
+  const bootEngines = useCallback(() => {
+    const tracker = trackerRef.current ?? new FaceTracker();
+    trackerRef.current = tracker;
+    setEngine({ fd: "loading" });
+    tracker.init().then(() => setEngine({ fd: tracker.ready ? "ready" : "failed" }));
   }, []);
 
   useEffect(() => {
     bootEngines();
     return () => {
       trackerRef.current?.close();
-      maskerRef.current?.close();
     };
   }, [bootEngines]);
 
-  /**
-   * The mask that should cut this frame out.
-   *
-   * Preview and capture MUST agree here. They did not: the preview fell back
-   * to a local chroma key when the segmentation model wasn't ready, while the
-   * capture passed a bare `null` — and renderFrame treats a missing mask as
-   * "model still warming up", painting the raw room at 55% over the backdrop.
-   * That is precisely the grey room behind a white passport: the shutter
-   * produced a different picture from the one on the glass.
-   *
-   * A passport photograph with the room in it is not a passport photograph,
-   * so capture now goes through the same fallback instead of trusting a
-   * model that may not have finished loading.
-   */
-  const resolveMask = useCallback(
-    (source: HTMLCanvasElement | HTMLVideoElement): HTMLCanvasElement | null => {
-      const seg = maskerRef.current?.ready ? maskerRef.current.mask : null;
-      if (seg) return seg;
-      const m = chromaKeyMask(source);
-      if (m) fallbackMaskRef.current = m;
-      return m;
-    },
-    [],
-  );
-
   /* ---------------- live render loop ---------------- */
+  /**
+   * A clean camera, nothing else.
+   *
+   * No segmentation, no painted paper, no cut-out. What you see is the lens —
+   * cropped to the document's proportions and framed by the grid. Every model
+   * removed from this path is one fewer thing that can fail, drift, or smear
+   * an edge on the way to a photograph.
+   */
   const draw = useCallback(async () => {
     const video = camera.videoRef.current;
     const out = previewRef.current;
@@ -134,21 +121,6 @@ export default function PassportStudio() {
 
     const snap = await trackerRef.current?.tick(source);
     if (snap) setFace(snap);
-    await maskerRef.current?.tick(source);
-
-    // Local chroma key when the model hasn't loaded yet, so the studio still
-    // replaces the real room behind the subject. Recomputed at most every
-    // 700ms — a per-frame key is far too expensive at 30fps.
-    let mask = maskerRef.current?.ready ? maskerRef.current.mask : null;
-    if (!mask && source) {
-      const now = performance.now();
-      if (now - fallbackAt.current > 700) {
-        fallbackAt.current = now;
-        mask = resolveMask(source);
-      } else {
-        mask = fallbackMaskRef.current;
-      }
-    }
     const faceBox = trackerRef.current?.ready ? (snap?.face ?? faceRef.current?.face ?? null) : null;
 
     const W = PREVIEW_WIDTH;
@@ -164,27 +136,27 @@ export default function PassportStudio() {
         w: W,
         h: H,
         video: source,
-        backdrop,
-        mask,
+        // No backdrop and no mask: renderFrame's maskless path is exactly the
+        // clean camera, and it is the same path the capture uses.
+        backdrop: null,
+        mask: null,
         face: faceBox,
         framing,
-        showRaw: showBg === "raw",
-        // Display-only. The capture below renders with no grade, because a
-        // passport photograph that has been brightened is no longer a
-        // passport photograph.
+        showRaw: true,
+        // Display-only grade: a touch of contrast and life. The capture below
+        // renders untouched, because a passport photograph that has been
+        // retouched is no longer a passport photograph.
         grade: "camera",
-        // Flat, vignette-free backdrop: the authority measures this colour.
-        plain: true,
       });
     }
 
     const now = performance.now();
     if (now - analyseAt.current > 640) {
       analyseAt.current = now;
-      const a = analyseFrame(out, faceBox, mask);
+      const a = analyseFrame(out, faceBox, null);
       setLuma(a.luma);
     }
-  }, [aspect, backdrop, camera.videoRef, framing, resolveMask, showBg, uploaded]);
+  }, [aspect, camera.videoRef, framing, uploaded]);
 
   useEffect(() => {
     if (!hasFeed) return;
@@ -205,10 +177,13 @@ export default function PassportStudio() {
   const checklist = useMemo(
     () =>
       evaluateChecklist(spec, face, luma, {
-        backdropIsCompliant: backdropCompliant || showBg === "raw",
+        // The studio no longer paints or claims a background, so the
+        // background row is out of scope. It used to score "wants pure white"
+        // against a paper the visitor had chosen, which was noise.
+        backdropIsCompliant: null,
         detectorReady: engine.fd === "ready",
       }),
-    [spec, face, luma, backdropCompliant, showBg, engine.fd],
+    [spec, face, luma, engine.fd],
   );
 
   /*
@@ -235,23 +210,26 @@ export default function PassportStudio() {
     if (!hasFeed) return "";
     const bad = checklist.checks.filter((c) => c.state === "fail");
     if (bad.length) return bad[0].fix;
-    if (checklist.ready) return "You're ready. The frame is compliant — tap the shutter now.";
+    if (checklist.ready) {
+      if (uploaded) return "You're ready. The frame is compliant — take the photograph when you like.";
+      if (!autoShoot) return "You're ready. The frame is compliant — the shutter is yours.";
+      return countdown === null
+        ? "You're ready. Hold that posture and I'll take it."
+        : `Posture confirmed. Shooting in ${countdown}…`;
+    }
     return "Almost there. Everything is inside range — read the checklist for the last detail.";
-  }, [hasFeed, checklist]);
+  }, [hasFeed, checklist, uploaded, autoShoot, countdown]);
 
   /* ---------------- capture at print resolution ---------------- */
-  const capture = useCallback(async () => {
-    /*
-     * Studio Red is a deliberate choice, not an error.
-     *
-     * The checklist already drops its score for a non-compliant paper and
-     * says so in the panel; blocking the shutter as well made the red
-     * background impossible to shoot at all. The owner asked for red, so red
-     * takes a photograph. The advisory stays on screen and the export carries
-     * the same warning, because shipping a file quietly labelled "passport"
-     * with a red ground would be the dishonest version of this.
-     */
-    if (!checklist.ready && !backdrop.creative) {
+  /**
+   * Take the frame.
+   *
+   * `auto` is set when the studio fires the shutter itself because the posture
+   * held. It changes only the wording — never whether a frame is allowed — so
+   * an automatic shot is held to exactly the same standard as a manual one.
+   */
+  const capture = useCallback(async (auto = false) => {
+    if (!checklist.ready) {
       setToast("The shutter is locked — fix the red items in the checklist first.");
       void ada().speak("Not yet. Look at the red line in your checklist and fix that first.");
       return;
@@ -261,12 +239,18 @@ export default function PassportStudio() {
     setFlashKey((k) => k + 1);
     setBusy(true);
     try {
-      const longEdge = 1100;
-      const W = Math.round(longEdge * aspect) > longEdge ? longEdge : Math.round((spec.widthMM / spec.heightMM) * longEdge);
-      const H = Math.round(W / aspect);
+      /*
+       * Export at 600 dpi for the print size, not a fixed 1100px long edge.
+       * A passport head is cropped out of the sensor, so resolution here is
+       * multiplied by the crop ratio: asking for more pixels than the sensor
+       * has costs nothing and keeps the head from going soft when the file is
+       * printed at 35×45mm.
+       */
+      const W = Math.max(420, Math.round((spec.widthMM / 25.4) * 600));
+      const H = Math.max(420, Math.round((spec.heightMM / 25.4) * 600));
       const hi = document.createElement("canvas");
-      hi.width = Math.max(W, 420);
-      hi.height = Math.max(H, 420);
+      hi.width = W;
+      hi.height = H;
       const ctx = hi.getContext("2d");
       if (ctx) {
         renderFrame({
@@ -274,13 +258,14 @@ export default function PassportStudio() {
           w: hi.width,
           h: hi.height,
           video: source,
-          backdrop,
-          // Same mask as the preview — never a bare null, or the room comes
-          // back over the white.
-          mask: resolveMask(source),
+          // Clean camera: no backdrop, no cut-out. What the lens saw, cropped
+          // to the document. No grade either — a retouched passport is not a
+          // passport.
+          backdrop: null,
+          mask: null,
           face: face?.face ?? null,
           framing,
-          plain: true,
+          showRaw: true,
         });
       }
       const dataUrl = hi.toDataURL("image/jpeg", 0.95);
@@ -301,15 +286,14 @@ export default function PassportStudio() {
           country: spec.country,
           size: `${spec.widthMM}×${spec.heightMM} mm`,
           score: checklist.score,
-          backdrop: backdrop.name,
         },
       });
 
       const v = ada();
       if (v.enabled) {
         await v.speak(
-          backdrop.creative
-            ? "Captured on the red. That's a strong colour portrait — remember no passport office will take this ground, so keep it for a portrait, not a document."
+          auto
+            ? "That's your posture, so I took it for you. Check the frame — if you'd rather try again, take another as many times as you like."
             : checklist.score >= 95
               ? "Captured. That frame is excellent. Your export options are below."
               : "Captured. Review the frame, then export when you're happy.",
@@ -318,7 +302,118 @@ export default function PassportStudio() {
     } finally {
       setBusy(false);
     }
-  }, [aspect, backdrop, camera.videoRef, checklist, face, framing, resolveMask, spec, uploaded]);
+  }, [checklist, face, framing, spec, uploaded, camera.videoRef]);
+
+  /* ---------------- auto-shoot ---------------- */
+  /**
+   * How long the posture has to hold before the studio trusts it.
+   *
+   * Two beats do different jobs. ARM_MS is the proof beat: the checklist has
+   * to be green and stay green, because a face passing through the right
+   * position on its way somewhere else must not be photographed. COUNT_IN is
+   * the visible warning — the visitor sees "2, 1" and can hold still through
+   * it. Firing the instant the frame went green felt like a glitch.
+   *
+   * This runs on its own clock rather than off the render that follows each
+   * face tick. Deriving the countdown from `Date.now()` at render time meant
+   * the whole thing depended on the detector producing fresh work forever; a
+   * visitor who held perfectly still would have stalled the countdown at the
+   * exact moment they were doing everything right.
+   */
+  const ARM_MS = 900;
+  const COUNT_IN = 2;
+
+  /** latest compliance, readable from the timer without re-arming it */
+  const readyRef = useRef(false);
+  useEffect(() => {
+    readyRef.current = checklist.ready;
+  }, [checklist.ready]);
+
+  useEffect(() => {
+    const live = autoShoot && hasFeed && !uploaded && !busy && camera.status === "live";
+
+    if (!live) {
+      goodSince.current = null;
+      setCountdown(null);
+      setPostureGood(false);
+      return;
+    }
+
+    const id = window.setInterval(() => {
+      /*
+       * A real wobble re-arms the shutter, but a one-frame flicker in the
+       * checklist must not — at 6 fps a twitching detector would otherwise
+       * fire a shot every few hundred milliseconds. Two and a half seconds is
+       * long enough to cover detector noise, short enough that a visitor who
+       * genuinely sat back and tried again is not left waiting.
+       */
+      if (!readyRef.current) {
+        if (autoFired.current && Date.now() - lastAutoAt.current < 2500) return;
+        // Any frame that drops out of compliance restarts the hold *and* the
+        // countdown. A wobble mid-count cancels rather than shooting a wobble.
+        // Losing the posture is also what re-arms auto-shoot: one photograph
+        // per posture, then the visitor has to move and settle again. Without
+        // that latch the studio fires every three seconds for as long as
+        // somebody can stand still, which is the worst possible behaviour —
+        // it looks like a bug, and the frames it produces are all identical.
+        goodSince.current = null;
+        autoFired.current = false;
+        setCountdown(null);
+        setPostureGood(false);
+        return;
+      }
+
+      if (goodSince.current === null) {
+        goodSince.current = Date.now();
+        setPostureGood(true);
+        return;
+      }
+
+      // Already took this posture's photograph. Stay green and stay quiet
+      // until the posture is actually lost — that is what re-arms the shutter.
+      if (autoFired.current) return;
+
+      const age = Date.now() - goodSince.current;
+      if (age < ARM_MS) return;
+
+      const remaining = COUNT_IN - Math.floor((age - ARM_MS) / 1000);
+      if (remaining > 0) {
+        setCountdown(remaining);
+        return;
+      }
+
+      setCountdown(null);
+      autoFired.current = true;
+      lastAutoAt.current = Date.now();
+      void capture(true);
+    }, 150);
+
+    return () => window.clearInterval(id);
+  }, [autoShoot, hasFeed, uploaded, busy, camera.status, capture]);
+
+
+  /*
+   * The confirmation, said once.
+   *
+   * PostureVoice already watches the same checklist and speaks the moment the
+   * frame settles — this is the latch so the *spoken* line and the visible
+   * one agree, and so a brief flicker does not re-announce itself. Only for
+   * the live camera: an imported JPEG has no posture to hold.
+   */
+  useEffect(() => {
+    if (!hasFeed || uploaded) return;
+    if (!checklist.ready) return;
+    if (postureAnnounced.current) return;
+    postureAnnounced.current = true;
+    const t = setTimeout(() => setToast("Posture confirmed — hold still, Ada has the shutter."), 300);
+    return () => clearTimeout(t);
+  }, [checklist.ready, hasFeed, uploaded]);
+
+  /* a fresh sitting forgets the announcement */
+  useEffect(() => {
+    if (!checklist.ready) postureAnnounced.current = false;
+  }, [checklist.ready]);
+
 
   /* ---------------- import ---------------- */
   const onImport = useCallback(async (file: File) => {
@@ -401,21 +496,6 @@ export default function PassportStudio() {
   // A live sitting and an imported file are different sessions. Using the
   // posture script for an import is how Ada ended up telling someone to stand
   // an arm's length from a camera when they were holding a photograph.
-  /*
-   * Only authority-safe papers belong in a passport picker: white, off-white,
-   * light grey, cream. A red or a studio drape here would produce a
-   * photograph that is rejected at the counter, which is worse than not
-   * offering it. The photoshoot keeps the twenty painted sets.
-   */
-  const passportPapers = useMemo(() => backdrops.filter((b) => b.group === "passport"), []);
-  const stageBackdrops = useMemo(
-    () => passportPapers.map((b) => ({ id: b.id, name: b.name, swatch: b.base })),
-    [passportPapers],
-  );
-  // The stage wears the chosen paper while the lens is closed, so the room
-  // looks like a studio instead of a dead panel.
-  const stageBackdropPaint = useMemo(() => backdropCss(backdrop), [backdrop]);
-
   const cues = uploaded ? passportImportCues : passportCues;
 
   /** Guide fractions measured from the top of the frame. */
@@ -438,8 +518,7 @@ export default function PassportStudio() {
             <span className="text-ink">Passport space</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <EngineChip label="Face engine" state={engine.fd} onRetry={() => bootEngines("fd")} />
-            <EngineChip label="Backdrop engine" state={engine.mask} onRetry={() => bootEngines("mask")} />
+            <EngineChip label="Face engine" state={engine.fd} onRetry={() => bootEngines()} />
             <span className="hidden text-[0.5625rem] font-medium uppercase tracking-[0.14em] text-ink-mute sm:inline">
               on-device · nothing uploaded
             </span>
@@ -447,7 +526,7 @@ export default function PassportStudio() {
         </div>
       </div>
 
-      <div className="container-x py-6 lg:py-8">
+      <div className="mx-auto w-full max-w-[92rem] px-5 py-6 md:px-8 lg:py-8 xl:px-10">
         {/* header + spec picker */}
         <div className="mb-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -493,8 +572,6 @@ export default function PassportStudio() {
                 type="button"
                 onClick={() => {
                   setSpecId(s.id);
-                  const preferred = backdrops.find((b) => b.kind === "solid" && b.safeFor?.includes(s.id));
-                  if (preferred) setBackdropId(preferred.id);
                   setCaptured(null);
                   frameRef.current = null;
                 }}
@@ -518,7 +595,7 @@ export default function PassportStudio() {
           </div>
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
           {/* stage column */}
           <div className="space-y-4">
             <StudioStage
@@ -533,7 +610,7 @@ export default function PassportStudio() {
               face={face}
               status={camera.status}
               error={camera.error}
-              hasFeed={hasFeed && showBg === "clean" ? true : hasFeed}
+              hasFeed={hasFeed}
               onEnable={() => camera.start()}
               blockedByFrame={camera.blockedByFrame}
               onSystemCamera={() => snapRef.current?.click()}
@@ -541,23 +618,48 @@ export default function PassportStudio() {
               mirror={mirror}
               qualityLabel={`${spec.pxW} × ${spec.pxH} px`}
               lowResHint={camera.status === "live" && !camera.sharp}
-              backdropBackground={stageBackdropPaint}
-              backdrops={{
-                items: stageBackdrops,
-                activeId: backdropId,
-                onPick: setBackdropId,
-              }}
               statusChip={{
                 label: uploaded
                   ? "Imported photo"
-                  : showBg === "raw"
-                    ? "Raw camera"
-                    : engine.mask === "ready"
-                      ? "Backdrop live"
-                      : "Mask loading",
-                tone: uploaded ? "live" : showBg === "raw" ? "off" : engine.mask === "ready" ? "live" : "loading",
+                  : postureGood
+                    ? "Posture confirmed"
+                    : "Clean camera",
+                tone: uploaded || postureGood ? "live" : "live",
               }}
-            />
+            >
+              {/*
+                Ada's confirmation, on the glass.
+                Spoken words are gone the moment they are spoken and the right
+                rail is a glance away from the face — so the confirmation that
+                the posture landed sits where the visitor is already looking.
+              */}
+              {!uploaded && postureGood && hasFeed && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+                  <div className="flex items-center gap-2 rounded-full border border-sage/40 bg-ink/85 px-3.5 py-2 text-[0.75rem] font-medium text-bone shadow-lift backdrop-blur-sm">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="text-sage">
+                      <path d="M2.5 8.4 6 11.9l7.5-7.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    Posture confirmed
+                    <span className="text-bone/55">·</span>
+                    <span className="tabular-nums text-bone/80">
+                      {countdown === null ? "hold still" : `${countdown}s`}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* the visible warning before the studio fires */}
+              {countdown !== null && (
+                <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center" aria-hidden="true">
+                  <div
+                    key={countdown}
+                    className="grid h-24 w-24 place-items-center rounded-full border border-bone/30 bg-ink/45 text-[2.4rem] font-semibold tabular-nums text-bone shadow-lift backdrop-blur-sm animate-pulse-ring"
+                  >
+                    {countdown}
+                  </div>
+                </div>
+              )}
+            </StudioStage>
 
             {/* shutter bar */}
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-paper p-3 shadow-soft">
@@ -573,20 +675,35 @@ export default function PassportStudio() {
                 <span className={cn("relative grid h-4 w-4 place-items-center rounded-full border-2", checklist.ready ? "border-bone" : "border-ink-mute/50")}>
                   <span className={cn("h-2 w-2 rounded-full transition-transform", checklist.ready ? "bg-bone group-hover:scale-125" : "bg-ink-mute/40")} />
                 </span>
-                {busy ? "Capturing…" : checklist.ready ? "Take the photograph" : "Shutter locked"}
+                {busy
+                  ? "Capturing…"
+                  : checklist.ready
+                    ? autoShoot && !uploaded
+                      ? "Take it now"
+                      : "Take the photograph"
+                    : "Shutter locked"}
               </button>
 
               <button
                 type="button"
-                onClick={() => setShowBg((v) => (v === "clean" ? "raw" : "clean"))}
-                aria-pressed={showBg === "raw"}
-                className="focus-ring inline-flex items-center gap-2 rounded-full border border-line px-3.5 py-2.5 text-[0.75rem] font-medium text-ink transition-colors hover:border-brass hover:text-brass-deep"
+                onClick={() => setAutoShoot((v) => !v)}
+                aria-pressed={autoShoot}
+                className={cn(
+                  "focus-ring inline-flex items-center gap-2 rounded-full border px-3.5 py-2.5 text-[0.75rem] font-medium transition-colors",
+                  autoShoot
+                    ? "border-sage/50 bg-sage/10 text-sage hover:border-sage"
+                    : "border-line text-ink-mute hover:border-brass hover:text-brass-deep",
+                )}
+                title={
+                  autoShoot
+                    ? "The studio fires the shutter itself once your posture holds"
+                    : "You press the shutter yourself"
+                }
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.2" />
-                  <path d="M8 1.8v12.4M1.8 8h12.4" stroke="currentColor" strokeWidth="1.2" />
+                  <path d="M2.5 8.4 6 11.9l7.5-7.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                {showBg === "clean" ? "See raw camera" : "See backdrop"}
+                {autoShoot ? "Auto-shoot on" : "Auto-shoot off"}
               </button>
 
               <button
@@ -696,66 +813,33 @@ export default function PassportStudio() {
               </p>
             </div>
 
-            {/* backdrops */}
+            {/*
+              The studio no longer paints a background, so this is guidance
+              rather than a picker. It names what the chosen authority wants
+              and tells the visitor how to get there with the room they have —
+              the camera shows the real room and says so.
+            */}
             <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[0.8125rem] font-semibold">Backdrop</h3>
-                <span
-                  className={cn(
-                    "text-[0.625rem] font-semibold uppercase tracking-[0.12em]",
-                    backdrop.creative ? "text-ember" : backdropCompliant ? "text-sage" : "text-brass-deep",
-                  )}
-                >
-                  {backdrop.creative
-                    ? "not accepted by any authority"
-                    : backdropCompliant
-                      ? `${spec.country} compliant`
-                      : `wants ${spec.backgroundLabel.toLowerCase()}`}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[0.8125rem] font-semibold">Background</h3>
+                <span className="text-[0.625rem] font-semibold uppercase tracking-[0.12em] text-brass-deep">
+                  {spec.country} wants {spec.backgroundLabel.toLowerCase()}
                 </span>
               </div>
-              <p className="mt-1 text-[0.75rem] text-ink-mute">{backdrop.note}</p>
-              {backdrop.creative && (
-                <p className="mt-2 rounded-lg border border-ember/30 bg-ember/5 px-2.5 py-2 text-[0.6875rem] leading-relaxed text-ember">
-                  Shot on a plain, evenly lit red ground with no shadows on the face. You can photograph
-                  straight onto it — but no passport authority in this studio accepts red, so keep the
-                  result as a colour portrait rather than a document.
-                </p>
-              )}
-              <div className="mt-3 flex flex-wrap gap-2">
-                {backdrops.filter((b) => b.group === "passport").map((b) => {
-                  const ok = b.safeFor?.includes(spec.id) ?? false;
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => setBackdropId(b.id)}
-                      aria-pressed={backdropId === b.id}
-                      className={cn(
-                        "focus-ring flex items-center gap-2 rounded-full border py-1.5 pl-1.5 pr-3 text-[0.75rem] font-medium transition-all",
-                        backdropId === b.id ? "border-ink text-ink" : "border-line text-ink-mute hover:border-brass/60 hover:text-ink",
-                      )}
-                    >
-                      <span className="grid h-6 w-6 place-items-center overflow-hidden rounded-full border border-black/10" style={{ background: bgSwatch[b.id as keyof typeof bgSwatch] ?? b.base }}>
-                        {ok && (
-                          <svg width="10" height="10" viewBox="0 0 12 12" fill="none" className="text-sage">
-                            <path d="m2.5 6.2 2.2 2.2 4.8-4.8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        )}
-                        {b.creative && (
-                          <svg width="9" height="9" viewBox="0 0 12 12" fill="none" className="text-paper" aria-hidden="true">
-                            <path d="M6 2v4.2M6 9.4v.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                          </svg>
-                        )}
-                      </span>
-                      {b.name}
-                      {b.creative && (
-                        <span className="rounded-full bg-ember/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.08em] text-ember">
-                          creative
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+              <p className="mt-1 text-[0.75rem] leading-relaxed text-ink-mute">
+                This studio shows the camera exactly as it sees you — no painted paper, no cut-out. Stand
+                against a plain, evenly lit wall in a shirt darker than your skin and the frame will be
+                right without any editing.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {["Face a window", "No light behind you", "Plain wall close behind", "Shirt darker than your skin"].map((tip) => (
+                  <span
+                    key={tip}
+                    className="rounded-full border border-line bg-bone/60 px-2.5 py-1 text-[0.6875rem] font-medium text-ink-mute"
+                  >
+                    {tip}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
@@ -873,9 +957,9 @@ export default function PassportStudio() {
 
         <div className="mt-10 grid gap-4 rounded-2xl border border-line bg-paper/60 p-5 sm:grid-cols-3">
           {[
-            { t: "Light first", d: "Find a window. Face it. Never shoot with a light source behind you — that's what causes the halo and the shadow on the backdrop." },
+            { t: "Light first", d: "Find a window. Face it. Never shoot with a light source behind you — that's what leaves a shadow on the wall and a dark rim around your head." },
             { t: "Distance matters", d: "Camera at eye level, arm's length away. Too close exaggerates the nose; too far flattens the face." },
-            { t: "Then wardrobe", d: "On a white background, wear something darker than your skin tone. White shirts disappear into the sweep." },
+            { t: "Then wardrobe", d: "Whatever is behind you, wear something darker than your skin tone. A pale shirt and a pale wall leave your shoulders with no edge." },
           ].map((c) => (
             <div key={c.t}>
               <p className="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-brass-deep">{c.t}</p>

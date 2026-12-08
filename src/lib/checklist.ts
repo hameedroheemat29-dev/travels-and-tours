@@ -27,7 +27,15 @@ export function evaluateChecklist(
   spec: PassportSpec,
   face: FaceSnapshot | null,
   luma: LumaStats | null,
-  opts: { backdropIsCompliant: boolean; detectorReady: boolean },
+  opts: {
+    /**
+     * null means the studio is not claiming a background at all — the clean
+     * camera. In that case the background row is dropped rather than scored
+     * against a paper the visitor never chose.
+     */
+    backdropIsCompliant: boolean | null;
+    detectorReady: boolean;
+  },
 ): Checklist {
   const checks: Check[] = [];
 
@@ -146,20 +154,43 @@ export function evaluateChecklist(
       weight: 2,
     });
 
-    const bgPass = luma.bgNeutrality > 0.9;
-    const bgOk = luma.bgNeutrality > 0.78;
-    checks.push({
-      id: "background",
-      label: "Background compliance",
-      state: !opts.backdropIsCompliant ? "warn" : bgPass ? "pass" : bgOk ? "warn" : "fail",
-      value: opts.backdropIsCompliant
-        ? bgPass
-          ? "within range"
-          : "close to the edge"
-        : `${spec.backgroundLabel} preferred`,
-      fix: `This authority wants a ${spec.backgroundLabel.toLowerCase()} background. Switch the backdrop above.`,
-      weight: 1,
-    });
+    if (opts.backdropIsCompliant !== null) {
+      const bgPass = luma.bgNeutrality > 0.9;
+      const bgOk = luma.bgNeutrality > 0.78;
+      checks.push({
+        id: "background",
+        label: "Background compliance",
+        state: !opts.backdropIsCompliant ? "warn" : bgPass ? "pass" : bgOk ? "warn" : "fail",
+        value: opts.backdropIsCompliant
+          ? bgPass
+            ? "within range"
+            : "close to the edge"
+          : `${spec.backgroundLabel} preferred`,
+        fix: `This authority wants a ${spec.backgroundLabel.toLowerCase()} background.`,
+        weight: 1,
+      });
+    } else {
+      /*
+       * Clean-camera mode. The background is whatever the visitor is standing
+       * in, and the studio says so plainly instead of pretending to measure a
+       * paper it is not painting. It is guidance, not a blocker.
+       */
+      checks.push({
+        id: "background",
+        label: "Background plainly lit",
+        /*
+         * "warn" below the pass line, never "fail". The studio paints no
+         * background, so there is nothing here the visitor is failing to do —
+         * it can nudge the score and it can never block the shutter, because
+         * a wall they cannot move must not be the reason a correct posture
+         * goes unphotographed.
+         */
+        state: luma.bgNeutrality > 0.9 ? "pass" : "warn",
+        value: luma.bgNeutrality > 0.9 ? "clean and even" : "busy behind you",
+        fix: `Stand against a plain, evenly lit wall. ${spec.country} wants ${spec.backgroundLabel.toLowerCase()}, and the studio no longer paints it for you — the camera shows exactly what is there.`,
+        weight: 1,
+      });
+    }
   }
 
   const active = checks.filter((c) => c.state !== "idle");

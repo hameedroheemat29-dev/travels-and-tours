@@ -58,13 +58,6 @@ type Props = {
     activeId: string;
     onPick: (id: string) => void;
   };
-  /**
-   * The backdrop currently chosen, as a CSS paint. Shown in the viewfinder
-   * while the lens is closed so the passport space looks like a studio that
-   * has walls and paper — not a dark rectangle. It is also the honest preview:
-   * this is the real colour the export will use.
-   */
-  backdropBackground?: string;
 };
 
 const SPEEDS = ["1/125", "1/160", "f 2.8", "ISO 200"];
@@ -93,7 +86,6 @@ export default function StudioStage({
   onSystemCamera,
   onImport,
   backdrops,
-  backdropBackground,
   lowResHint,
 }: Props) {
   const [flash, setFlash] = useState(false);
@@ -108,21 +100,24 @@ export default function StudioStage({
 
   const requesting = status === "requesting";
   const denied = status === "denied";
-  // Passport papers are white, ivory, grey and pale blue — all light. Copy
-  // written in bone on a white sweep is unreadable, so the idle state inverts
-  // when a backdrop is painting the glass.
-  const onBright = !!backdropBackground && !hasFeed;
 
   return (
     <div className={cn("relative", className)}>
       <div
-        className="relative overflow-hidden rounded-[20px] border border-line/80 bg-ink shadow-lift"
+        className="relative mx-auto overflow-hidden rounded-[20px] border border-line/80 bg-ink shadow-lift"
         style={{
           aspectRatio: `${aspect}`,
-          // The chosen set paints the whole viewfinder even before a frame
-          // exists, so the passport space reads as a lit studio wall rather
-          // than a dead black panel.
-          ...(backdropBackground && !hasFeed ? { background: backdropBackground } : {}),
+          /*
+           * A 35×45mm document is a portrait. Width alone left it tall and
+           * narrow: on a laptop the stage filled barely 380px across and ran
+           * off the fold, so the face was small while there was empty room
+           * either side. Deriving the width cap from a viewport height cap
+           * makes the frame as large as the screen allows and still whole —
+           * a block element will not shrink to its aspect ratio on its own, so
+           * the cap has to be written as a width.
+           */
+          width: "100%",
+          maxWidth: `calc(min(76svh, 780px) * ${aspect})`,
         }}
       >
         {/*
@@ -158,14 +153,14 @@ export default function StudioStage({
             <div className="relative">
               {!denied && (
                 <span
-                  className={cn("absolute inset-0 animate-pulse-ring rounded-full", onBright ? "bg-ink/10" : "bg-bone/10")}
+                  className={cn("absolute inset-0 animate-pulse-ring rounded-full", "bg-bone/10")}
                   aria-hidden="true"
                 />
               )}
               <span
                 className={cn(
                   "relative grid h-16 w-16 place-items-center rounded-full border backdrop-blur",
-                  onBright ? "border-ink/15 bg-paper/70 text-ink" : "border-bone/25 bg-ink/40 text-bone",
+                  "border-bone/25 bg-ink/40 text-bone",
                 )}
               >
                 {denied ? (
@@ -181,7 +176,7 @@ export default function StudioStage({
               </span>
             </div>
             <div className="max-w-[24rem]">
-              <p className={cn("font-display text-[1.35rem] leading-tight", onBright ? "text-ink" : "text-bone")}>
+              <p className={cn("font-display text-[1.35rem] leading-tight", "text-bone")}>
                 {blockedByFrame
                   ? "The camera is blocked here"
                   : denied
@@ -190,7 +185,7 @@ export default function StudioStage({
                       ? "Opening the lens"
                       : "The lens is closed"}
               </p>
-              <p className={cn("mt-2 text-[0.8125rem] leading-relaxed", onBright ? "text-ink/70" : "text-bone/70")}>
+              <p className={cn("mt-2 text-[0.8125rem] leading-relaxed", "text-bone/70")}>
                 {error ??
                   (requesting
                     ? "Spotlights on. This takes a second."
@@ -221,7 +216,7 @@ export default function StudioStage({
               disabled={requesting}
               className={cn(
                 "focus-ring group inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[0.8125rem] font-semibold transition-colors disabled:opacity-60",
-                onBright ? "bg-ink text-bone hover:bg-ink-soft" : "bg-bone text-ink hover:bg-paper",
+                "bg-bone text-ink hover:bg-paper",
               )}
             >
               {requesting ? "Requesting…" : blockedByFrame ? "Try the lens anyway" : denied ? "Try again" : "Turn the camera on"}

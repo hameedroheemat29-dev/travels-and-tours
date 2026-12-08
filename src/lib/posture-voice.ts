@@ -172,7 +172,15 @@ export class PostureVoice {
     }
     if (now - this.goodSince < CONFIRM_HOLD_MS) return null;
 
-    const line = "That's it. Head straight, eyes level, shoulders square. Hold that and take the photograph.";
+    /*
+     * The confirmation has to match what the studio actually does next. It
+     * used to end with "and take the photograph" — instructions for a shutter
+     * the visitor no longer has to press, and a way to talk someone out of
+     * holding still at exactly the moment holding still is what earns the
+     * frame.
+     */
+    const line =
+      "That's it. Head straight, eyes level, shoulders square. Hold still — I'll take it.";
     if (now - this.lastAt < MIN_GAP_MS) return null;
     if (line === this.lastLine && now - this.lastAt < RELEARN_MS) return null;
 
