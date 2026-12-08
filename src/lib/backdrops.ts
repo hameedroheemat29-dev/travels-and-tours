@@ -99,7 +99,7 @@ export const backdrops: Backdrop[] = [
     kind: "solid",
     base: "#b0273a",
     swatch: "#b0273a",
-    note: "Colour portrait only — no authority accepts red",
+    note: "Plain, evenly lit — a colour portrait ground; no authority accepts red",
     creative: true,
   },
 
