@@ -8,6 +8,7 @@ import { cn } from "@/lib/classes";
 import { evaluateChecklist } from "@/lib/checklist";
 import { PostureVoice } from "@/lib/posture-voice";
 import { computeGeometry, defaultFraming, renderFrame, type Framing } from "@/lib/composite";
+import type { Checklist } from "@/lib/checklist";
 import { analyseFrame, FaceTracker, type FaceSnapshot, type LumaStats } from "@/lib/vision";
 import { portraitFormat, framingFor } from "@/lib/studio";
 import { useCamera } from "@/lib/use-camera";
@@ -23,6 +24,19 @@ import EngineChip from "./engine-chip";
  * and judging it in a small window is how people end up with a frame that
  * fails the checklist after they have already stood up.
  */
+/**
+ * A cheap structural fingerprint of a checklist.
+ *
+ * Used to decide whether a recomputed checklist is actually *different*, so the
+ * object identity that effects and callbacks depend on survives ordinary
+ * detector jitter. Pass/fail state and the numbers are what matter; the fix
+ * copy is implied by them.
+ */
+function signature(c: Checklist) {
+  return `${c.score}|${c.ready ? 1 : 0}|${c.blocking.length}|` +
+    c.checks.map((k) => `${k.id}:${k.state}:${k.value}`).join(",");
+}
+
 const PREVIEW_WIDTH = 1080;
 
 export default function PassportStudio() {
@@ -222,7 +236,18 @@ export default function PassportStudio() {
     return computeGeometry(vw, vh, aspect, face.face, framing).tooClose === true;
   }, [face, framing, aspect, uploaded, camera.videoRef, luma]);
 
-  const checklist = useMemo(
+  /*
+   * A fresh checklist object every detector tick is fine for rendering and
+   * poison for anything that keys an effect off it. `capture` depends on this,
+   * auto-shoot depends on `capture`, and the auto-shoot interval needs ~2.9
+   * seconds of unbroken life to run its hold and count-in. At 6 fps it was being
+   * rebuilt every 167 ms, so the countdown could never reach zero: **the
+   * auto-shoot could never fire at all**, no matter how still the visitor stood.
+   *
+   * The object is now only replaced when the checks actually change, so the
+   * downstream callbacks keep their identity while someone holds a posture.
+   */
+  const checklistNext = useMemo(
     () =>
       evaluateChecklist(spec, face, luma, {
         // The studio no longer paints or claims a background, so the
@@ -234,6 +259,11 @@ export default function PassportStudio() {
       }),
     [spec, face, luma, engine.fd, tooClose],
   );
+  const checklistRef = useRef(checklistNext);
+  if (signature(checklistNext) !== signature(checklistRef.current)) {
+    checklistRef.current = checklistNext;
+  }
+  const checklist = checklistRef.current;
 
   /*
    * Ada speaks when the posture actually changes — a check tipping into fail is
@@ -378,17 +408,46 @@ export default function PassportStudio() {
     readyRef.current = checklist.ready;
   }, [checklist.ready]);
 
+  /*
+   * Everything the countdown needs, in refs, so the interval can be mounted
+   * once and simply *read* the current values.
+   *
+   * Bumping these refs through effects used to mean the interval had to live
+   * inside the effect that owned them — and therefore died and was reborn on
+   * every render where any dependency changed identity. A countdown cannot
+   * survive being restarted every few hundred milliseconds, which is exactly
+   * how auto-shoot came to never fire.
+   */
+  const captureRef = useRef(capture);
   useEffect(() => {
-    const live = autoShoot && hasFeed && !uploaded && !busy && camera.status === "live";
+    captureRef.current = capture;
+  }, [capture]);
+  const liveRef = useRef(false);
 
-    if (!live) {
+  /*
+   * Should the shutter be armed at all right now?
+   *
+   * Published to a ref rather than closing over it, so the single timer below
+   * keeps running across renders and only changes what it does.
+   */
+  liveRef.current = autoShoot && hasFeed && !uploaded && !busy && camera.status === "live";
+
+  useEffect(() => {
+    /* When disarmed, forget the hold: a camera that comes back on should not
+     * inherit a countdown from before it was switched off. */
+    const reset = () => {
       goodSince.current = null;
+      autoFired.current = false;
       setCountdown(null);
       setPostureGood(false);
-      return;
-    }
+    };
 
     const id = window.setInterval(() => {
+      if (!liveRef.current) {
+        if (goodSince.current !== null || autoFired.current) reset();
+        return;
+      }
+
       /*
        * A real wobble re-arms the shutter, but a one-frame flicker in the
        * checklist must not — at 6 fps a twitching detector would otherwise
@@ -405,10 +464,7 @@ export default function PassportStudio() {
         // that latch the studio fires every three seconds for as long as
         // somebody can stand still, which is the worst possible behaviour —
         // it looks like a bug, and the frames it produces are all identical.
-        goodSince.current = null;
-        autoFired.current = false;
-        setCountdown(null);
-        setPostureGood(false);
+        reset();
         return;
       }
 
@@ -434,11 +490,14 @@ export default function PassportStudio() {
       setCountdown(null);
       autoFired.current = true;
       lastAutoAt.current = Date.now();
-      void capture(true);
+      void captureRef.current(true);
     }, 150);
 
     return () => window.clearInterval(id);
-  }, [autoShoot, hasFeed, uploaded, busy, camera.status, capture]);
+    // Mounted once, on purpose: this timer must outlive every re-render to be
+    // able to hold a posture for three seconds.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
 
   /*
@@ -634,7 +693,15 @@ export default function PassportStudio() {
           The frame gets the room. The sidebar was 380px of a 92rem page
           competing with the only thing the visitor came to look at.
         */}
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        {/*
+              A narrow rail, because the stage is the product.
+
+              The sidebar held Ada's whole script, a compliance dashboard and a
+              framing console; all three are gone, so 320px was still two thirds
+              page margin. 280px hands the frame back the width it needs to be
+              the largest thing on the page.
+            */}
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
           {/* stage column */}
           <div className="space-y-4">
             <StudioStage
