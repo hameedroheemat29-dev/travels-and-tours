@@ -42,6 +42,17 @@ type Props = {
   onSystemCamera?: () => void;
   onImport?: () => void;
   /**
+   * Render the glass as the finished document rather than as a camera.
+   *
+   * The passport stage already composites the exact crop that will be printed,
+   * so anything drawn *over* it is chrome describing a photograph the visitor
+   * cannot see yet: corner marks implying a sensor bigger than the print, a
+   * speed readout, an exposure chip. With this on, the stage shows what the
+   * file will be — a print with a white margin and the gold guide — and the
+   * chrome stays only where it is still doing a job (standby, countdown).
+   */
+  framed?: boolean;
+  /**
    * Shown as a quiet chip on the glass when the browser could only give us a
    * small image. A nine-times enlargement is a real limitation of the device,
    * not a bug in the studio, and saying so beats letting someone wonder why
@@ -87,6 +98,7 @@ export default function StudioStage({
   onImport,
   backdrops,
   lowResHint,
+  framed = false,
 }: Props) {
   const [flash, setFlash] = useState(false);
 
@@ -104,7 +116,10 @@ export default function StudioStage({
   return (
     <div className={cn("relative", className)}>
       <div
-        className="relative mx-auto overflow-hidden rounded-[20px] border border-line/80 bg-ink shadow-lift"
+        className={cn(
+          "relative mx-auto overflow-hidden rounded-[20px] shadow-lift",
+          framed ? "border border-line bg-paper p-2" : "border border-line/80 bg-ink",
+        )}
         style={{
           aspectRatio: `${aspect}`,
           /*
@@ -159,7 +174,13 @@ export default function StudioStage({
 
         {/* idle state */}
         {!hasFeed && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-8 text-center">
+          <div
+            className={cn(
+              "absolute inset-0 flex flex-col items-center justify-center gap-5 p-8 text-center",
+              // The print mat is paper: bone-on-ink copy disappears on it.
+              framed && "bg-bone",
+            )}
+          >
             <div className="relative">
               {!denied && (
                 <span
@@ -186,7 +207,7 @@ export default function StudioStage({
               </span>
             </div>
             <div className="max-w-[24rem]">
-              <p className={cn("font-display text-[1.35rem] leading-tight", "text-bone")}>
+              <p className={cn("font-display text-[1.35rem] leading-tight", framed ? "text-ink" : "text-bone")}>
                 {blockedByFrame
                   ? "The camera is blocked here"
                   : denied
@@ -195,27 +216,27 @@ export default function StudioStage({
                       ? "Opening the lens"
                       : "The lens is closed"}
               </p>
-              <p className={cn("mt-2 text-[0.8125rem] leading-relaxed", "text-bone/70")}>
+              <p className={cn("mt-2 text-[0.8125rem] leading-relaxed", framed ? "text-ink-mute" : "text-bone/70")}>
                 {error ??
                   (requesting
                     ? "Spotlights on. This takes a second."
                     : "Allow camera access to step in. Nothing is recorded, stored on a server, or uploaded.")}
               </p>
               {denied && !blockedByFrame && (
-                <p className="mt-3 rounded-xl border border-bone/15 bg-bone/5 px-3 py-2 text-left text-[0.6875rem] leading-relaxed text-bone/70">
+                <p className={cn("mt-3 rounded-xl border px-3 py-2 text-left text-[0.6875rem] leading-relaxed", framed ? "border-line bg-paper text-ink-mute" : "border-bone/15 bg-bone/5 text-bone/70")}>
                   Tip: click the camera or lock icon in your address bar → set Camera to “Allow” → reload this page.
                 </p>
               )}
               {blockedByFrame && (
-                <div className="mt-3 space-y-2 rounded-xl border border-bone/15 bg-bone/5 px-3 py-2.5 text-left">
-                  <p className="text-[0.6875rem] leading-relaxed text-bone/70">
+                <div className={cn("mt-3 space-y-2 rounded-xl border px-3 py-2.5 text-left", framed ? "border-line bg-paper" : "border-bone/15 bg-bone/5")}>
+                  <p className={cn("text-[0.6875rem] leading-relaxed", framed ? "text-ink-mute" : "text-bone/70")}>
                     This page is running inside an embedded preview that doesn&apos;t pass camera
                     permission through. Opening it in its own tab fixes that. In the meantime both of
                     these work right here:
                   </p>
-                  <ul className="space-y-1 text-[0.6875rem] leading-relaxed text-bone/62">
-                    <li>· <span className="text-bone/85">Use an existing photo</span> — any JPG or PNG from this device.</li>
-                    <li>· <span className="text-bone/85">Open the camera app</span> — it hands the shot straight back to the studio.</li>
+                  <ul className={cn("space-y-1 text-[0.6875rem] leading-relaxed", framed ? "text-ink-mute" : "text-bone/62")}>
+                    <li>· <span className={framed ? "text-ink" : "text-bone/85"}>Use an existing photo</span> — any JPG or PNG from this device.</li>
+                    <li>· <span className={framed ? "text-ink" : "text-bone/85"}>Open the camera app</span> — it hands the shot straight back to the studio.</li>
                   </ul>
                 </div>
               )}
@@ -226,7 +247,7 @@ export default function StudioStage({
               disabled={requesting}
               className={cn(
                 "focus-ring group inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[0.8125rem] font-semibold transition-colors disabled:opacity-60",
-                "bg-bone text-ink hover:bg-paper",
+                framed ? "bg-ink text-bone hover:bg-ink-soft" : "bg-bone text-ink hover:bg-paper",
               )}
             >
               {requesting ? "Requesting…" : blockedByFrame ? "Try the lens anyway" : denied ? "Try again" : "Turn the camera on"}
@@ -240,7 +261,10 @@ export default function StudioStage({
                   <button
                     type="button"
                     onClick={onSystemCamera}
-                    className="focus-ring inline-flex items-center gap-2 rounded-full border border-bone/30 bg-bone/10 px-4 py-2.5 text-[0.75rem] font-semibold text-bone backdrop-blur transition-colors hover:bg-bone/20"
+                    className={cn(
+                      "focus-ring inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-[0.75rem] font-semibold backdrop-blur transition-colors",
+                      framed ? "border-line bg-paper text-ink hover:border-brass" : "border-bone/30 bg-bone/10 text-bone hover:bg-bone/20",
+                    )}
                   >
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                       <path d="M4 8.5h2.6L8.2 6h7.6l1.6 2.5H20v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
@@ -284,7 +308,7 @@ export default function StudioStage({
                 <stop offset="1" stopColor="#d8b47c" stopOpacity="0" />
               </linearGradient>
             </defs>
-            <rect x="0" y={guide.headTop * 100} width="100" height={(guide.chin - guide.headTop) * 100} fill="#d8b47c" fillOpacity="0.045" />
+            <rect x="0" y={guide.headTop * 100} width="100" height={(guide.chin - guide.headTop) * 100} fill="#d8b47c" fillOpacity={framed ? 0.025 : 0.045} />
             <ellipse
               cx="50"
               cy={((guide.headTop + guide.chin) / 2) * 100}
@@ -292,17 +316,24 @@ export default function StudioStage({
               ry={((guide.chin - guide.headTop) / 2) * 100}
               fill="none"
               stroke="#d8b47c"
-              strokeOpacity="0.75"
+              strokeOpacity={framed ? 0.45 : 0.75}
               strokeWidth="1.2"
               strokeDasharray="6 6"
               vectorEffect="non-scaling-stroke"
             />
             <line x1="0" y1={guide.eye * 100} x2="100" y2={guide.eye * 100} stroke={`url(#eye-${label.replace(/\s|·/g, "")})`} strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
-            <line x1="36" y1={guide.chin * 100} x2="64" y2={guide.chin * 100} stroke="#d8b47c" strokeOpacity="0.55" strokeWidth="1.2" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
-            <line x1="50" y1="0" x2="50" y2="100" stroke="#f7f2ea" strokeOpacity="0.16" strokeWidth="1" strokeDasharray="3 7" vectorEffect="non-scaling-stroke" />
+            <line x1="36" y1={guide.chin * 100} x2="64" y2={guide.chin * 100} stroke="#d8b47c" strokeOpacity={framed ? 0.4 : 0.55} strokeWidth="1.2" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
+            {/*
+              The centre plumb line was drawn in bone — a light hairline that
+              reads on a dark sensor and vanishes on a white print. On the
+              framed stage it borrows the brass of the guide instead.
+            */}
+            <line x1="50" y1="0" x2="50" y2="100" stroke={framed ? "#d8b47c" : "#f7f2ea"} strokeOpacity={framed ? 0.22 : 0.16} strokeWidth="1" strokeDasharray="3 7" vectorEffect="non-scaling-stroke" />
+            {!framed && (
             <text x="50" y={guide.eye * 100 - 1.4} textAnchor="middle" fill="#d8b47c" fillOpacity="0.9" fontSize="2.2" fontFamily="ui-sans-serif, system-ui" letterSpacing="0.4">
               EYE LINE
             </text>
+            )}
           </svg>
         )}
 
@@ -369,6 +400,7 @@ export default function StudioStage({
 
         {/* viewfinder chrome */}
         <div className="pointer-events-none absolute inset-0">
+          {!framed && (
           <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3.5 text-bone">
             <div className="flex items-center gap-2 rounded-full bg-ink/45 px-2.5 py-1.5 backdrop-blur-sm">
               <span className={cn("h-1.5 w-1.5 rounded-full", hasFeed ? "bg-[#e8705a]" : "bg-bone/40")} />
@@ -392,7 +424,9 @@ export default function StudioStage({
               </span>
             </div>
           </div>
+          )}
 
+          {!framed && (
           <div className="absolute inset-x-3.5 bottom-3 flex items-end justify-between gap-2 text-bone/65">
             <span className="text-[0.5625rem] font-medium uppercase tracking-[0.2em]">{sublabel}</span>
             <span className="flex items-center gap-2.5 text-[0.5625rem] font-medium uppercase tracking-[0.16em]">
@@ -410,8 +444,11 @@ export default function StudioStage({
               )}
             </span>
           </div>
+          )}
 
-          {["left-2.5 top-2.5 border-l border-t", "right-2.5 top-2.5 border-r border-t", "left-2.5 bottom-2.5 border-l border-b", "right-2.5 bottom-2.5 border-r border-b"].map((c) => (
+          {/* Corner marks read as a sensor gate — a crop smaller than the lens.
+              On the print they would suggest the file is trimmed. */}
+          {!framed && ["left-2.5 top-2.5 border-l border-t", "right-2.5 top-2.5 border-r border-t", "left-2.5 bottom-2.5 border-l border-b", "right-2.5 bottom-2.5 border-r border-b"].map((c) => (
             <span key={c} className={cn("absolute h-3.5 w-3.5 border-bone/25", c)} aria-hidden="true" />
           ))}
         </div>

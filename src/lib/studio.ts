@@ -433,7 +433,16 @@ export const testimonials = [
 export const faqs = [
   {
     q: "Can I really use a browser photo for an official document?",
-    a: "Yes — if the lighting is even and the background is plain. Lumen guides you into the exact framing each authority requires, then exports at the correct pixel size and 300 dpi. For Nigerian passports the file also meets the NIS portal's 600 × 800 px, 2 MB upload rule.",
+    /*
+     * This used to promise the Nigerian NIS portal's 600 × 800 px rule, and
+     * "the exact framing each authority requires". Neither is true of the
+     * studio any more: there is one composition, head to shoulders, printed at
+     * 35×45 mm / 300 dpi. Telling someone this file is portal-ready when the
+     * portal has its own pixel rule is the kind of promise that fails at the
+     * upload screen, so the answer now says what the file is and points at the
+     * one thing they still have to check themselves.
+     */
+    a: "Yes — if the lighting is even and the background is plain. Lumen frames one composition, head to shoulders, and exports it at 35 × 45 mm and 300 dpi (413 × 531 px), which is the size most passport and visa forms ask for. Some portals also impose their own pixel or file-size limits, so check the upload page for the document you are applying for.",
   },
   {
     q: "Does my camera feed leave my device?",

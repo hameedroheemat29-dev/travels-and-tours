@@ -413,14 +413,15 @@ export default function Home() {
               The measurements an officer <span className="italic">actually</span> reads.
             </h2>
             <p className="mt-4 max-w-[27rem] text-[0.9375rem] leading-relaxed text-ink-mute">
-              One frame, head to shoulders, printed at ICAO&rsquo;s 35&times;45 mm. Ada and the
-              shutter work from the same six measurements below — they are what the gold grid on
-              the viewfinder is drawn from.
+              One frame, head to shoulders, printed at ICAO&rsquo;s 35&times;45 mm. The studio
+              shows you that frame &mdash; not a camera view &mdash; so what you line up is what
+              gets downloaded. Ada reads the six measurements on the right and locks the shutter
+              until they hold.
             </p>
           </div>
 
           <div className="mt-1 rounded-2xl border border-line bg-paper p-4">
-            <p className="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-ink-mute">What gets checked, live</p>
+            <p className="text-[0.625rem] font-semibold uppercase tracking-[0.16em] text-ink-mute">What the studio checks before it fires</p>
             <ul className="mt-3 space-y-2">
               {[
                 ["Head height on the grid", `${headPct}% of the frame`],
