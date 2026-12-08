@@ -917,7 +917,10 @@ export default function PassportStudio() {
                     <path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
                   </svg>
                   <p className="mt-2 text-[0.75rem] leading-relaxed text-ink-mute">
-                    When the checklist is green, take the photograph.<br />Your frame and exports appear here.
+                    {autoShoot && !uploaded
+                      ? "When the checklist turns green, hold still and the shutter fires itself."
+                      : "When the checklist is green, take the photograph."}
+                    <br />Your frame and exports appear here.
                   </p>
                 </div>
               )}
