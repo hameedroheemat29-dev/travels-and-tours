@@ -44,10 +44,19 @@ type Spoken = {
 
 /** Global floor between spoken corrections — speech outlives the frame. */
 const MIN_GAP_MS = 4000;
-/** How long the frame must stay good before she confirms it. */
-const CONFIRM_HOLD_MS = 1400;
-/** A fault must persist this long before it earns a sentence. */
-const CONFIRM_FAULT_MS = 350;
+/** A fault must be seen on this many consecutive observations to count. */
+const CONFIRM_FAULT_TICKS = 2;
+/** A good frame must be seen this many times running before she confirms it. */
+const CONFIRM_TICKS = 3;
+/**
+ * How long a stretch of speech counts as "she is still talking".
+ *
+ * Speech outlives the frame that started it, and `v.speaking` flickers false
+ * between utterances. Without this she begins a new line in that gap, and the
+ * visitor hears the same instruction three times in a row even though each
+ * line was only spoken once.
+ */
+const SPEECH_HOLD_MS = 1600;
 /**
  * How long a corrected check stays quiet. If you fix your chin and it slips
  * again ten seconds later, you almost certainly felt it — reminding you is
@@ -81,18 +90,65 @@ export class PostureVoice {
   private memory = new Map<string, CheckMemory>();
   /** set while the visitor has muted Ada */
   private muted = false;
+  /**
+   * Until when a stretch of speech counts as still underway.
+   *
+   * `v.speaking` alone is not enough: it is false in the gap between one
+   * utterance ending and the next beginning, and the checklist is observed
+   * every frame, so she can start a second sentence in that gap — and a third
+   * after it. The result sounds like a stuck record even though each
+   * individual line was only said once.
+   *
+   * Kept on the same `now` clock as everything else in this class rather than
+   * on a timer: a stray `setTimeout` here would outlive the object, leak on
+   * every remount, and make the behaviour untestable.
+   */
+  private holdUntil = 0;
+  /** consecutive ticks the frame has been fully compliant */
+  private goodRun = 0;
+  /** consecutive ticks a failing check has held */
+  private failingRun: { id: string; ticks: number } | null = null;
 
   setMuted(v: boolean) {
     this.muted = v;
     if (v) this.reset();
+    this.holdUntil = 0;
   }
 
+  /**
+   * Forget the *hold* state, keep the *history*.
+   *
+   * This is called on mute, on camera-off and whenever the studio remounts.
+   * Clearing `memory` meant a new session forgot that it had already taught
+   * you to lift your chin — so the same instruction arrived again, word for
+   * word, which is precisely the repeating Ada was reported for. The hold
+   * timers belong to a session; what she has already said does not.
+   */
   reset() {
     this.lastAt = 0;
     this.lastLine = "";
     this.goodSince = null;
     this.confirmed = false;
+    this.failingRun = null;
+  }
+
+  /** A genuinely new sitting: clear the teaching history as well. */
+  newSession() {
+    this.reset();
     this.memory.clear();
+    this.holdUntil = 0;
+  }
+
+  /**
+   * Release the speech hold immediately.
+   *
+   * The hold exists to stop her starting a second sentence in the gap between
+   * utterances. It must not outlive the stretch of speech that created it, so
+   * anything that knows speech has finished — a session boundary, a mute, a
+   * camera going off — says so here.
+   */
+  clearSpeechHold() {
+    this.holdUntil = 0;
   }
 
   private remember(id: string): CheckMemory {
@@ -113,6 +169,9 @@ export class PostureVoice {
     const now = opts.now ?? Date.now();
     if (!opts.active) {
       // camera off — forget the hold timers so a fresh session starts clean
+      this.holdUntil = 0;
+      this.goodRun = 0;
+      this.failingRun = null;
       this.goodSince = null;
       this.confirmed = false;
       for (const m of this.memory.values()) {
@@ -123,7 +182,13 @@ export class PostureVoice {
     }
     if (this.muted) return null;
     const v = ada();
-    if (!v.enabled || v.speaking) return null;
+    if (!v.enabled) return null;
+    /*
+     * She must not begin while she is still talking. `speaking` covers the
+     * utterance itself; `holdUntil` covers the gap between the end of one line
+     * and the next observe() call, which is where the repeats came from.
+     */
+    if (v.speaking || now < this.holdUntil) return null;
 
     const failing = checks.filter((c) => c.state === "fail");
     const pending = checks.filter((c) => c.state !== "idle");
@@ -150,9 +215,13 @@ export class PostureVoice {
     if (failing.length) {
       this.goodSince = null;
       this.confirmed = false;
+      this.goodRun = 0;
       const worst = [...failing].sort((a, b) => b.weight - a.weight)[0];
       const m = this.remember(worst.id);
-      if (m.failingSince !== null && now - m.failingSince < CONFIRM_FAULT_MS) return null;
+      // Same fault, another tick: she has now seen it hold.
+      if (this.failingRun?.id === worst.id) this.failingRun.ticks += 1;
+      else this.failingRun = { id: worst.id, ticks: 1 };
+      if (this.failingRun.ticks < CONFIRM_FAULT_TICKS) return null;
       return this.maybeSay(worst.id, worst.fix, now);
     }
 
@@ -162,15 +231,22 @@ export class PostureVoice {
     const allGood = pending.every((c) => c.state === "pass");
     if (!allGood) {
       this.goodSince = null;
+      this.goodRun = 0;
       return null;
     }
     if (this.confirmed) return null;
 
-    if (this.goodSince === null) {
-      this.goodSince = now;
-      return null;
-    }
-    if (now - this.goodSince < CONFIRM_HOLD_MS) return null;
+    /*
+     * Counted in observations, not milliseconds.
+     *
+     * A wall-clock hold is fragile at low frame rates: the checklist is only
+     * observed when the detector produces a face, and a slow machine can go a
+     * long time between observations, so "hold for 1400 ms" could be satisfied
+     * by two frames and a long pause. Three consecutive good observations is
+     * the same promise in the unit that actually exists.
+     */
+    this.goodRun += 1;
+    if (this.goodRun < CONFIRM_TICKS) return null;
 
     /*
      * The confirmation has to match what the studio actually does next. It
@@ -186,7 +262,7 @@ export class PostureVoice {
 
     this.lastAt = now;
     this.lastLine = line;
-    this.say(line);
+    this.say(line, now);
     this.confirmed = true;
     return { id: "ready", line, at: now };
   }
@@ -218,15 +294,27 @@ export class PostureVoice {
     m.saidAt = now;
     this.lastAt = now;
     this.lastLine = line;
-    this.say(line);
+    this.say(line, now);
     return { id, line, at: now };
   }
 
-  private say(line: string) {
+  private say(line: string, now: number) {
+    /*
+     * Hold the microphone for a little past the end of the sentence, so the
+     * observe() call that lands in the gap cannot start another one.
+     *
+     * Expressed against `now` — the same clock as the rest of this class — and
+     * never extended from a `Date.now()` callback. Mixing the two clocks is the
+     * kind of thing that works in production and silently breaks the moment
+     * anybody drives this with a simulated clock.
+     */
+    this.holdUntil = now + SPEECH_HOLD_MS;
     try {
       void ada().speak(line);
     } catch {
+      this.holdUntil = 0;
       /* speech is a garnish — never let it break the checklist */
     }
   }
+
 }
