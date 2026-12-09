@@ -124,6 +124,8 @@ export default function PassportStudio() {
   const [autoShoot, setAutoShoot] = useState(true);
   const goodSince = useRef<number | null>(null);
   const autoFired = useRef(false);
+  /** synchronous re-entrancy guard — `busy` state is one render behind */
+  const busyRef = useRef(false);
   /** when the studio last fired itself — guards against a flicker re-arming */
   const lastAutoAt = useRef(0);
   const postureAnnounced = useRef(false);
@@ -317,6 +319,16 @@ export default function PassportStudio() {
    * an automatic shot is held to exactly the same standard as a manual one.
    */
   const capture = useCallback(async (auto = false) => {
+    /*
+     * Re-entrancy guard.
+     *
+     * Capture is called from three places — the shutter button, the readiness
+     * edge and the polling timer — and it takes a few hundred milliseconds
+     * (it renders at print resolution). Without this, two of them racing meant
+     * two photographs from one posture, two flashes, and a second "That's your
+     * posture" a moment after the first.
+     */
+    if (busyRef.current) return;
     if (!checklist.ready) {
       setToast("The shutter is locked — fix the red items in the checklist first.");
       void ada().speak("Not yet. Look at the red line in your checklist and fix that first.");
@@ -325,6 +337,7 @@ export default function PassportStudio() {
     const source = uploaded ?? camera.videoRef.current;
     if (!source) return;
     setFlashKey((k) => k + 1);
+    busyRef.current = true;
     setBusy(true);
     try {
       /*
@@ -388,6 +401,7 @@ export default function PassportStudio() {
         );
       }
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }, [checklist, face, framing, spec, uploaded, camera.videoRef]);
@@ -419,6 +433,8 @@ export default function PassportStudio() {
     readyRef.current = checklist.ready;
   }, [checklist.ready]);
 
+
+
   /*
    * Everything the shutter decision needs, in refs, so the interval is mounted
    * once and simply *read* the current values.
@@ -440,8 +456,41 @@ export default function PassportStudio() {
    *
    * Published to a ref rather than closing over it, so the single timer below
    * keeps running across renders and only changes what it does.
+   *
+   * `busy` is deliberately NOT part of this. Capturing a photograph makes the
+   * studio busy for a few hundred milliseconds, and while disarmed the latch
+   * below was reset — erasing the record that this posture had already been
+   * photographed. The shutter then re-armed itself against an unchanged
+   * posture and fired again. `captureRef.current` already refuses to run while
+   * busy; the arming condition must not undo the latch that stops a second
+   * shot.
    */
-  liveRef.current = autoShoot && hasFeed && !uploaded && !busy && camera.status === "live";
+  liveRef.current = autoShoot && hasFeed && !uploaded && camera.status === "live";
+
+  /**
+   * Fire on the edge, not on the next poll.
+   *
+   * The timer below polls every 150 ms, and the old flow was: readiness flips
+   * true → timer notices → starts a hold → next tick fires. That is up to two
+   * ticks of pure latency for no benefit, because "ready" is already the
+   * settled answer — it is computed from three consecutive good observations
+   * and no failing check.
+   *
+   * Reacting to the transition means the shutter goes the moment the frame is
+   * declared right. The timer still exists as the path for everything the edge
+   * cannot see (re-arming, the wobble guard), so this is an addition, not a
+   * replacement. `autoFired` is shared, so the two paths cannot both fire.
+   */
+  useEffect(() => {
+    if (!checklist.ready) return;
+    if (!liveRef.current) return;
+    if (autoFired.current) return;
+    autoFired.current = true;
+    lastAutoAt.current = Date.now();
+    goodSince.current = Date.now();
+    setPostureGood(true);
+    void captureRef.current(true);
+  }, [checklist.ready]);
 
   useEffect(() => {
     /* When disarmed, forget the hold: a camera that comes back on should not
@@ -454,7 +503,12 @@ export default function PassportStudio() {
 
     const id = window.setInterval(() => {
       if (!liveRef.current) {
-        if (goodSince.current !== null || autoFired.current) reset();
+        /*
+         * Only a real disarm (camera off, import, auto-shoot switched off)
+         * clears the hold. A capture in progress is still the same posture
+         * being photographed, so its latch has to survive.
+         */
+        if (!busy && (goodSince.current !== null || autoFired.current)) reset();
         return;
       }
 

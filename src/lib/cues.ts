@@ -19,26 +19,62 @@ import type { Cue } from "@/components/ada-coach";
  * "step back") is said by the live coach, at the moment it is true, which is
  * both shorter and more useful than a list read out in advance.
  */
+/**
+ * Ada's passport script.
+ *
+ * Two versions of this have now been wrong in opposite directions.
+ *
+ * The first was fifteen lines and 226 words — about ninety seconds of speech.
+ * Long enough that the visitor cannot hold the posture she is describing, and
+ * while it played nothing else could talk: every live correction was dropped.
+ *
+ * The second was five lines and 50 words — short enough to be useless. It
+ * stopped describing the things nobody can see for themselves, which is most of
+ * what makes a passport photograph pass.
+ *
+ * This one carries the whole *static* brief — distance, head, shoulders,
+ * expression, hair, glasses, light, background — as short spoken lines, and
+ * leaves everything *situational* ("lift your chin", "step back") to the live
+ * coach, which says it at the moment it is true about the actual frame. It is
+ * roughly 25 seconds: long enough to be a brief, short enough to hold a
+ * posture through, and it gets out of the way the moment the studio has
+ * something more specific to say.
+ */
 export const passportCues: Cue[] = [
   {
     id: "frame",
-    line: "Face the camera and take a step back until your head and shoulders are in frame.",
+    line: "Face the camera and take a step back — head and shoulders both in frame.",
     note: "Head to shoulders is a taller frame than a face alone, so it needs distance.",
   },
   {
+    id: "shoulders",
+    line: "Shoulders back and down, just relaxed.",
+    note: "Square shoulders read as confidence on a biometric photo.",
+  },
+  {
     id: "head",
-    line: "Head up, eyes level, shoulders back.",
-    note: "Both ears level. No tilt, no turn.",
+    line: "Head up, eyes level with the lens, no tilt.",
+    note: "Both ears level. Imagine a book balanced on your head.",
   },
   {
     id: "expression",
-    line: "Close your mouth and look into the lens.",
-    note: "No smile — the matcher wants your resting face.",
+    line: "Mouth closed, jaw relaxed, look straight in. No smile.",
+    note: "The matcher wants your resting face.",
   },
   {
     id: "clear",
-    line: "Glasses off, hair away from your eyes, and face the light.",
-    note: "Even light across both cheeks is the biggest quality factor.",
+    line: "Glasses off, hair clear of your eyes and ears.",
+    note: "Some authorities allow religious coverings if the full face shows.",
+  },
+  {
+    id: "light",
+    line: "Face the light, so both sides of your face are the same.",
+    note: "Even light across both cheeks is the biggest single quality factor.",
+  },
+  {
+    id: "background",
+    line: "Stand against something plain behind you.",
+    note: "The studio paints nothing — the camera shows the real room.",
   },
   {
     id: "hold",
