@@ -92,6 +92,18 @@ export default function PassportStudio() {
 
   const trackerRef = useRef<FaceTracker | null>(null);
   const postureVoice = useRef<PostureVoice | null>(null);
+  /**
+   * Silences Ada's cue script.
+   *
+   * The script is ninety seconds of general advice; the checklist is specific
+   * about the frame in front of the camera. When the studio has something to
+   * say, it says it, and the monologue gets out of the way — otherwise a
+   * correction is dropped because she is still talking about hair.
+   */
+  const yieldScript = useRef<(() => void) | null>(null);
+  const handOffScript = useCallback((stop: () => void) => {
+    yieldScript.current = stop;
+  }, []);
   if (!postureVoice.current) postureVoice.current = new PostureVoice();
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const analyseAt = useRef(0);
@@ -516,6 +528,25 @@ export default function PassportStudio() {
     return () => clearTimeout(t);
   }, [checklist.ready, hasFeed, uploaded]);
 
+  /*
+   * The frame is right: stop the lecture and take the photograph.
+   *
+   * This is the correction the owner asked for twice. Ada's script and the
+   * auto-shoot were independent: she could still be eighty seconds into the
+   * cue script while the posture had been good for a second, and every
+   * correction the checklist wanted to make in that window was dropped because
+   * she was already speaking. The shutter, meanwhile, waited on a checklist
+   * that was waiting on her.
+   *
+   * Now readiness is the primary signal. It silences the script, and the
+   * auto-shoot — which needs only one confirming tick and no speech at all —
+   * fires. Nothing is waiting on anything it does not have to.
+   */
+  useEffect(() => {
+    if (!checklist.ready || !hasFeed || uploaded) return;
+    yieldScript.current?.();
+  }, [checklist.ready, hasFeed, uploaded]);
+
   /* a fresh sitting forgets the announcement */
   useEffect(() => {
     if (!checklist.ready) postureAnnounced.current = false;
@@ -875,6 +906,11 @@ export default function PassportStudio() {
               compact
               silent
               onEnabledChange={(on) => postureVoice.current?.setMuted(!on)}
+              /*
+               * Stable identity: an inline arrow here would re-run Ada's effect
+               * on every render and swap the handle constantly.
+               */
+              onYield={handOffScript}
             />
 
             <div className="rounded-2xl border border-line bg-paper p-4 shadow-soft">

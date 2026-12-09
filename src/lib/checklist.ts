@@ -239,7 +239,29 @@ export function evaluateChecklist(
   const score = Math.round((earned / possible) * 100);
 
   const blocking = checks.filter((c) => c.weight >= 3 && c.state === "fail");
-  const ready = blocking.length === 0 && score >= 82 && faces === 1;
+
+  /*
+   * Readiness is "nothing is actually wrong", not "the average is high enough".
+   *
+   * The score is a weighted average, and an average is the wrong instrument for
+   * a gate. A realistic webcam frame — head slightly small, light slightly
+   * uneven, a busy wall — scores 79 with *nothing failing at all*, so the old
+   * rule `score >= 82` locked the shutter on a perfectly usable photograph.
+   * Worse, every one of those was a warn, and Ada only speaks on a fail, so she
+   * had nothing to say about it either: the visitor got a locked button, no
+   * sentence, and no explanation. That is the "shutter stays locked and Ada
+   * stops talking" report, exactly.
+   *
+   * A warn means "acceptable, could be better". Only a fail is a defect. So the
+   * shutter opens when no check is failing, the face is present, and enough of
+   * the frame is right that it is worth printing.
+   */
+  const failing = checks.filter((c) => c.state === "fail");
+  const ready =
+    faces === 1 &&
+    blocking.length === 0 &&
+    failing.length === 0 &&
+    score >= 60;
 
   return { checks, score, ready, blocking };
 }

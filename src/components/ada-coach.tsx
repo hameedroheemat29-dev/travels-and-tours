@@ -23,6 +23,14 @@ type Props = {
   onCueChange?: (cue: Cue | null) => void;
   /** tells the studio whether to let her interrupt with corrections */
   onEnabledChange?: (enabled: boolean) => void;
+  /**
+   * Receives a function that silences the script immediately.
+   *
+   * The parent needs this because the script has no idea what the camera can
+   * see. Only the studio knows when the posture has come good and the monologue
+   * should get out of the way.
+   */
+  onYield?: (stop: () => void) => void;
   className?: string;
   compact?: boolean;
   /**
@@ -52,6 +60,7 @@ export default function AdaCoach({
   active,
   onCueChange,
   onEnabledChange,
+  onYield,
   className,
   compact,
   silent = false,
@@ -171,6 +180,18 @@ export default function AdaCoach({
     void run(0);
   }, [silent, active, pref.enabled, supported, run]);
 
+  /**
+   * Stop the script dead.
+   *
+   * The cue script is a monologue — fifteen lines, nearly ninety seconds of
+   * speech. While it is running it owns the microphone, so every posture
+   * correction from the live checklist is dropped on the floor. A visitor whose
+   * frame goes green is left listening to "move your hair away from your eyes"
+   * with a locked shutter and no idea why.
+   *
+   * Live coaching outranks the script. When the studio has something specific
+   * to say about the frame in front of it, it says it, and the monologue stops.
+   */
   const stop = useCallback(() => {
     cancelRef.current = true;
     clearTimers();
@@ -178,6 +199,17 @@ export default function AdaCoach({
     setPlaying(false);
     setIndex(-1);
   }, [clearTimers]);
+
+  /*
+   * Publish `stop` to the parent so live coaching can take the microphone.
+   *
+   * Deliberately after `stop` is defined and with `stop` in the deps: the
+   * handle the studio holds must always be the current one, or a visitor can
+   * be left with a "stop" that no longer stops anything.
+   */
+  useEffect(() => {
+    if (silent) onYield?.(stop);
+  }, [silent, onYield, stop]);
 
   const toggle = useCallback(() => {
     if (playing) {
