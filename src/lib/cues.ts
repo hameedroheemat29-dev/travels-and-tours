@@ -6,63 +6,44 @@ import type { Cue } from "@/components/ada-coach";
  * at a natural pace and repeated without losing the thread.
  */
 
+/**
+ * Ada's passport script — short on purpose.
+ *
+ * This was fifteen lines and 226 words: nearly ninety seconds of speech before
+ * she stopped talking. The visitor cannot hold a posture for a minute and a
+ * half, and while she talks nothing else can — every correction the checklist
+ * wanted to make was dropped because the microphone was busy.
+ *
+ * The script is now the four things that cannot be seen from the frame plus a
+ * closing line, about twenty seconds. Everything specific ("lift your chin",
+ * "step back") is said by the live coach, at the moment it is true, which is
+ * both shorter and more useful than a list read out in advance.
+ */
 export const passportCues: Cue[] = [
   {
     id: "frame",
-    line: "Let's set your frame. Face the camera and take a step back — far enough that your head, neck and shoulders are all in view.",
-    /*
-     * This used to say "about an arm's length away", which was right when the
-     * frame was a tight head crop and is wrong now: at arm's length the camera
-     * cannot fit head-to-shoulders and crops tighter than the guide promises.
-     * The whole point of Request 12 is the body, so the first instruction has
-     * to be the one that makes room for it.
-     */
-    note: "Head to shoulders is a taller frame than a face alone, so it needs more distance, not less.",
-  },
-  {
-    id: "shoulders",
-    line: "Roll your shoulders back and down. Let your arms hang naturally.",
-    note: "Square shoulders read as confidence on a biometric photo.",
+    line: "Face the camera and take a step back until your head and shoulders are in frame.",
+    note: "Head to shoulders is a taller frame than a face alone, so it needs distance.",
   },
   {
     id: "head",
-    line: "Bring your head upright, level with the camera. No tilt, no turn.",
-    note: "Both ears should be level. Imagine a book balanced on your head.",
-  },
-  {
-    id: "chin",
-    line: "Lift your chin just slightly, until your eye line sits on the gold guide.",
-    note: "The eye line must fall inside the shaded band on the right.",
+    line: "Head up, eyes level, shoulders back.",
+    note: "Both ears level. No tilt, no turn.",
   },
   {
     id: "expression",
-    line: "Close your mouth, relax your jaw, and look straight into the lens. A neutral expression.",
-    note: "No smile for official documents — the biometric matcher needs your resting face.",
+    line: "Close your mouth and look into the lens.",
+    note: "No smile — the matcher wants your resting face.",
   },
   {
-    id: "hair",
-    line: "Move any hair away from your eyes, eyebrows, cheeks and ears.",
-    note: "For some authorities, religious head coverings are permitted if the full face is visible.",
-  },
-  {
-    id: "glasses",
-    line: "If you're wearing glasses, take them off. Hats and headphones too.",
-    note: "Nigeria, the US and the UK all reject eyewear in passport photos.",
-  },
-  {
-    id: "light",
-    line: "Face the light. If one side of your face is darker, turn a little towards the window.",
-    note: "Even light across both cheeks is the single biggest quality factor.",
-  },
-  {
-    id: "background",
-    line: "Now the wall behind you. Stand against something plain, with nothing bright or busy in the frame.",
-    note: "The studio paints nothing — the camera shows the real room, so the room has to be right. Keep your distance from the lens; the wall can be a couple of steps behind you.",
+    id: "clear",
+    line: "Glasses off, hair away from your eyes, and face the light.",
+    note: "Even light across both cheeks is the biggest quality factor.",
   },
   {
     id: "hold",
-    line: "Good. Hold that posture and stay still — when the checklist goes green I'll take the photograph myself.",
-    note: "You can always take it yourself with the shutter button.",
+    line: "When the frame is right I'll take it myself.",
+    note: "No button to press. Just hold still for a moment.",
   },
 ];
 

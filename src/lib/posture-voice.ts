@@ -210,13 +210,22 @@ export class PostureVoice {
       }
     }
 
-    // 1 — a real failure outranks everything. Pick the heaviest one: it is the
-    // instruction that unlocks the most of the checklist.
-    if (failing.length) {
+    /*
+     * 1 — a real failure outranks everything. Pick the heaviest one: it is the
+     * instruction that unlocks the most of the checklist.
+     *
+     * A *warn* is coaching material too. The shutter opens on a warn (it means
+     * "acceptable, could be better"), so nobody is blocked by one — but "your
+     * head is a little small" is still worth saying once, and without it she
+     * goes silent for minutes on exactly the frames where a nudge would help.
+     * Warnings only speak while nothing is failing, so a real fault still wins.
+     */
+    const coaching = failing.length ? failing : checks.filter((c) => c.state === "warn" && c.fix);
+    if (coaching.length) {
       this.goodSince = null;
       this.confirmed = false;
       this.goodRun = 0;
-      const worst = [...failing].sort((a, b) => b.weight - a.weight)[0];
+      const worst = [...coaching].sort((a, b) => b.weight - a.weight)[0];
       const m = this.remember(worst.id);
       // Same fault, another tick: she has now seen it hold.
       if (this.failingRun?.id === worst.id) this.failingRun.ticks += 1;
