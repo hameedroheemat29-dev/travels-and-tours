@@ -134,14 +134,6 @@ export default function PassportStudio() {
    * posture comes good. The words stay on the stage while it holds.
    */
   const [postureGood, setPostureGood] = useState(false);
-  /**
-   * Seconds left before the studio fires, or null when it is not about to.
-   *
-   * 3 → 2 → 1 while the posture keeps standing. Any frame that drops out of
-   * compliance cancels it back to null: the count is a promise about *this*
-   * posture, and it must not carry over to a body that has moved.
-   */
-  const [countdown, setCountdown] = useState<number | null>(null);
 
   const spec = format;
   const aspect = spec.widthMM / spec.heightMM;
@@ -483,60 +475,38 @@ export default function PassportStudio() {
    * cannot see (re-arming, the wobble guard), so this is an addition, not a
    * replacement. `autoFired` is shared, so the two paths cannot both fire.
    */
-  const COUNT_FROM = 3;
-  const [settling, setSettling] = useState(false);
-
-  useEffect(() => {
-    if (!checklist.ready) {
-      setSettling(false);
-      setCountdown(null);
-      return;
-    }
-    if (!liveRef.current) return;
-    if (autoFired.current) return;
-    // Count once per posture; the latch is released by losing the frame.
-    setSettling(true);
-    setPostureGood(true);
-  }, [checklist.ready]);
-
   /*
-   * The count-in.
+   * Fire the instant the posture is good.
    *
-   * Firing the instant the frame came good was too abrupt: the visitor has
-   * just been told their head is straight and *why*, and a flash arrives in the
-   * same breath. Three visible seconds is enough to recognise "this is the one"
-   * and settle, and it is short enough not to test anyone's patience.
+   * This replaces the 3-2-1 count-in, which was mine, not the owner's idea for
+   * this position in the flow, and it was wrong here for a specific reason:
+   * `settling` is a boolean, so when the count finished it never flipped back
+   * to false. The effect's deps were `[settling]`. It ran once, and after that
+   * first count **no later readiness edge could ever start a count again.** One
+   * photograph per session, then silence — which is exactly what "the shutter
+   * doesn't shoot" looks like. A deadlock, written by me, two rounds ago.
    *
-   * The count lives on its own interval and reads readiness from a ref, so it
-   * is never torn down by a re-render — the same mistake that once stopped the
-   * shutter firing at all. Losing the posture cancels it outright.
+   * Readiness is already the settled answer: three consecutive good
+   * observations, exactly one face, and nothing failing. Waiting three more
+   * seconds to act on a question that is already answered is the "wasting the
+   * user's time" the owner objected to twice. So there is no count and no
+   * settle: the moment `checklist.ready` is true and the camera is live, take
+   * it.
+   *
+   * Guarded by `autoFired`, which the polling timer releases only when the
+   * posture is genuinely lost — so this fires once per settled posture, not
+   * once per render.
    */
   useEffect(() => {
-    if (!settling) return;
-    let left = COUNT_FROM;
-    setCountdown(left);
-
-    const id = window.setInterval(() => {
-      if (autoFired.current || !readyRef.current || !liveRef.current) {
-        window.clearInterval(id);
-        setCountdown(null);
-        return;
-      }
-      left -= 1;
-      if (left <= 0) {
-        window.clearInterval(id);
-        setCountdown(null);
-        autoFired.current = true;
-        lastAutoAt.current = Date.now();
-        goodSince.current = Date.now();
-        void captureRef.current(true);
-        return;
-      }
-      setCountdown(left);
-    }, 1000);
-
-    return () => window.clearInterval(id);
-  }, [settling]);
+    if (!checklist.ready) return;
+    if (!liveRef.current) return;
+    if (autoFired.current) return;
+    autoFired.current = true;
+    lastAutoAt.current = Date.now();
+    goodSince.current = Date.now();
+    setPostureGood(true);
+    void captureRef.current(true);
+  }, [checklist.ready]);
 
   useEffect(() => {
     /* When disarmed, forget the hold: a camera that comes back on should not
@@ -585,13 +555,13 @@ export default function PassportStudio() {
       }
 
       /*
-       * This timer no longer takes the photograph.
+       * This timer does not take the photograph.
        *
-       * It used to fire the shutter itself on a 150ms settle. The count-in is
-       * the only thing allowed to fire now — two paths that can both shoot is
-       * how the studio came to take two photographs of one posture. The timer
-       * keeps the hold (`goodSince`) and the re-arm logic, which is what the
-       * count reads; the shutter belongs to the countdown.
+       * The readiness effect owns the shutter, because it acts on an answer
+       * that is already settled. The timer's job is only to keep the hold and
+       * to release the latch when the posture is genuinely lost — which is what
+       * lets the studio take a second, different photograph later in the
+       * sitting without ever re-shooting the one it already has.
        */
       if (autoFired.current) return;
     }, 150);
@@ -875,21 +845,6 @@ export default function PassportStudio() {
                 rail is a glance away from the face — so the confirmation that
                 the posture landed sits where the visitor is already looking.
               */}
-              {!uploaded && countdown !== null && countdown > 0 && (
-                <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center" aria-hidden="true">
-                  <div className="grid place-items-center gap-2.5">
-                    <div
-                      key={countdown}
-                      className="grid h-24 w-24 place-items-center rounded-full border border-bone/30 bg-ink/55 text-[2.6rem] font-semibold tabular-nums text-bone shadow-lift backdrop-blur-sm animate-pulse-ring"
-                    >
-                      {countdown}
-                    </div>
-                    <p className="rounded-full bg-ink/70 px-3 py-1.5 text-[0.6875rem] font-medium uppercase tracking-[0.14em] text-bone backdrop-blur-sm">
-                      Hold still
-                    </p>
-                  </div>
-                </div>
-              )}
             </StudioStage>
 
             {/* shutter bar */}
