@@ -129,12 +129,19 @@ export default function PassportStudio() {
   /** when the studio last fired itself — guards against a flicker re-arming */
   const lastAutoAt = useRef(0);
   const postureAnnounced = useRef(false);
-  /** seconds left before the studio fires, or null when it is not about to */
   /**
    * Ada's confirmation is a moment, not a state: she says it once when the
    * posture comes good. The words stay on the stage while it holds.
    */
   const [postureGood, setPostureGood] = useState(false);
+  /**
+   * Seconds left before the studio fires, or null when it is not about to.
+   *
+   * 3 → 2 → 1 while the posture keeps standing. Any frame that drops out of
+   * compliance cancels it back to null: the count is a promise about *this*
+   * posture, and it must not carry over to a body that has moved.
+   */
+  const [countdown, setCountdown] = useState<number | null>(null);
 
   const spec = format;
   const aspect = spec.widthMM / spec.heightMM;
@@ -407,25 +414,20 @@ export default function PassportStudio() {
   }, [checklist, face, framing, spec, uploaded, camera.videoRef]);
 
   /* ---------------- auto-shoot ---------------- */
-  /**
-   * Fire the moment the posture is right.
+  /*
+   * The proof beat is gone; the count-in replaced it.
    *
-   * This used to wait 900 ms for the check to prove itself, then count "2, 1"
-   * out loud before shooting — nearly three seconds of holding still. The
-   * intent was to avoid photographing a face passing through the right
-   * position on its way somewhere else, but the price was that people relaxed
-   * before the shutter arrived and got shot mid-slump. The posture is much
-   * more likely to change in the three seconds *after* it comes good than in
-   * the 150 ms before.
+   * There used to be a 900ms hold followed by an audible "2, 1", and then — for
+   * one version — no delay at all, firing the instant the frame came good.
+   * Neither was right. Firing instantly is startling: the visitor has just been
+   * told their head is straight, and a flash arrives in the same breath. Three
+   * visible seconds lets them recognise "this is the one" and settle without
+   * making them wait.
    *
-   * So: no proof beat, no count-in. Two consecutive timer ticks must agree —
-   * 150 ms — which is exactly the minimum needed to reject a single bad
-   * detector frame without making anybody wait.
-   *
-   * The count-in used to be visible as well as audible. That display is gone;
-   * the flash is the only signal now, which is how a booth behaves.
+   * The confirmation that the frame is stable is already carried by
+   * `checklist.ready`, which needs three consecutive good observations and no
+   * failing check. So there is no separate proof beat to wait out.
    */
-  const SETTLE_MS = 150;
 
   /** latest compliance, readable from the timer without re-arming it */
   const readyRef = useRef(false);
@@ -481,16 +483,60 @@ export default function PassportStudio() {
    * cannot see (re-arming, the wobble guard), so this is an addition, not a
    * replacement. `autoFired` is shared, so the two paths cannot both fire.
    */
+  const COUNT_FROM = 3;
+  const [settling, setSettling] = useState(false);
+
   useEffect(() => {
-    if (!checklist.ready) return;
+    if (!checklist.ready) {
+      setSettling(false);
+      setCountdown(null);
+      return;
+    }
     if (!liveRef.current) return;
     if (autoFired.current) return;
-    autoFired.current = true;
-    lastAutoAt.current = Date.now();
-    goodSince.current = Date.now();
+    // Count once per posture; the latch is released by losing the frame.
+    setSettling(true);
     setPostureGood(true);
-    void captureRef.current(true);
   }, [checklist.ready]);
+
+  /*
+   * The count-in.
+   *
+   * Firing the instant the frame came good was too abrupt: the visitor has
+   * just been told their head is straight and *why*, and a flash arrives in the
+   * same breath. Three visible seconds is enough to recognise "this is the one"
+   * and settle, and it is short enough not to test anyone's patience.
+   *
+   * The count lives on its own interval and reads readiness from a ref, so it
+   * is never torn down by a re-render — the same mistake that once stopped the
+   * shutter firing at all. Losing the posture cancels it outright.
+   */
+  useEffect(() => {
+    if (!settling) return;
+    let left = COUNT_FROM;
+    setCountdown(left);
+
+    const id = window.setInterval(() => {
+      if (autoFired.current || !readyRef.current || !liveRef.current) {
+        window.clearInterval(id);
+        setCountdown(null);
+        return;
+      }
+      left -= 1;
+      if (left <= 0) {
+        window.clearInterval(id);
+        setCountdown(null);
+        autoFired.current = true;
+        lastAutoAt.current = Date.now();
+        goodSince.current = Date.now();
+        void captureRef.current(true);
+        return;
+      }
+      setCountdown(left);
+    }, 1000);
+
+    return () => window.clearInterval(id);
+  }, [settling]);
 
   useEffect(() => {
     /* When disarmed, forget the hold: a camera that comes back on should not
@@ -538,22 +584,16 @@ export default function PassportStudio() {
         return;
       }
 
-      // Already took this posture's photograph. Stay green and stay quiet
-      // until the posture is actually lost — that is what re-arms the shutter.
-      if (autoFired.current) return;
-
-      const age = Date.now() - goodSince.current;
-      if (age < SETTLE_MS) return;
-
       /*
-       * One shot per posture. `goodSince` is only released by losing the frame,
-       * so this cannot re-fire while somebody holds still — and it cannot fire
-       * on a posture that is already drifting, because a single tick out of
-       * compliance resets the hold.
+       * This timer no longer takes the photograph.
+       *
+       * It used to fire the shutter itself on a 150ms settle. The count-in is
+       * the only thing allowed to fire now — two paths that can both shoot is
+       * how the studio came to take two photographs of one posture. The timer
+       * keeps the hold (`goodSince`) and the re-arm logic, which is what the
+       * count reads; the shutter belongs to the countdown.
        */
-      autoFired.current = true;
-      lastAutoAt.current = Date.now();
-      void captureRef.current(true);
+      if (autoFired.current) return;
     }, 150);
 
     return () => window.clearInterval(id);
@@ -830,11 +870,26 @@ export default function PassportStudio() {
               }}
             >
               {/*
-                Ada's confirmation, on the glass.
+                Ada's confirmation and the count-in, on the glass.
                 Spoken words are gone the moment they are spoken and the right
                 rail is a glance away from the face — so the confirmation that
                 the posture landed sits where the visitor is already looking.
               */}
+              {!uploaded && countdown !== null && countdown > 0 && (
+                <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center" aria-hidden="true">
+                  <div className="grid place-items-center gap-2.5">
+                    <div
+                      key={countdown}
+                      className="grid h-24 w-24 place-items-center rounded-full border border-bone/30 bg-ink/55 text-[2.6rem] font-semibold tabular-nums text-bone shadow-lift backdrop-blur-sm animate-pulse-ring"
+                    >
+                      {countdown}
+                    </div>
+                    <p className="rounded-full bg-ink/70 px-3 py-1.5 text-[0.6875rem] font-medium uppercase tracking-[0.14em] text-bone backdrop-blur-sm">
+                      Hold still
+                    </p>
+                  </div>
+                </div>
+              )}
             </StudioStage>
 
             {/* shutter bar */}
